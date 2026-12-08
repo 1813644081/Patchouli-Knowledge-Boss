@@ -215,11 +215,14 @@ static void tick_arsenal(ULONGLONG now)
         emitters[i][1]=root[1]+(boss.phase==1 ? 3.5f : 6.0f)*sinf(angle);
         emitters[i][2]=root[2]+2.0f+1.2f*sinf(angle*2);
         drone_alive[i]=false;
-        memcpy(native_props[3+i].goal,emitters[i],sizeof emitters[i]);
+        if (host_simulates_boss()) memcpy(native_props[3+i].goal,emitters[i],sizeof emitters[i]);
         if (host_simulates_boss() && !native_props[3+i].entity && now>=drone_respawn[i])
             spawn_native_prop(3+i,PROP_BOOK,emitters[i],now);
-        memcpy(drone_positions[i],emitters[i],sizeof emitters[i]);
-        if (drones[i]) {
+        /* Shoot from the committed carrier, not next frame's orbit goal.
+         * Clients keep the goal received through ConstructPacket. */
+        if (drones[i] && native_props[3+i].pose_ready &&
+            entity_position((uint32_t)native_props[3+i].entity,emitters[i])) {
+            memcpy(drone_positions[i],emitters[i],sizeof emitters[i]);
             drone_alive[i]=true;
         }
     }
@@ -277,7 +280,7 @@ static void tick_arsenal(ULONGLONG now)
                     }
                 }
             }
-            if (!has_aim || !arcane_towers[i].visual || cycle<2000u || cycle>=12000u) continue;
+            if (!has_aim || !arcane_towers[i].visual || !native_props[i].pose_ready || cycle<2000u || cycle>=12000u) continue;
             const float speed=(i%2 ? -.48f : .54f)*(boss.phase==4 ? 1.25f : 1.0f);
             const float angle=(float)(now-arsenal_start)*.001f*speed;
             memcpy(arcane_towers[i].muzzle,arcane_towers[i].origin,sizeof arcane_towers[i].muzzle);

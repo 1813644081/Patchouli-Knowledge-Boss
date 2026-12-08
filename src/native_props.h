@@ -16,7 +16,7 @@ typedef struct {
     int32_t health;
     float goal[3];
     ULONGLONG deadline;
-    bool initialized,killed,health_initialized,seen_alive;
+    bool initialized,killed,health_initialized,seen_alive,pose_ready;
     _Alignas(16) uint8_t context[0x8A0];
 } NativeProp;
 static NativeProp native_props[NATIVE_PROP_COUNT];
@@ -69,7 +69,7 @@ static const HfEntityDef native_construct_definitions[3]={
 };
 #undef PROP_ZONES
 #undef PROP_ZONE
-static bool native_prop_move(uint32_t entity,float point[3]);
+static bool native_prop_pose(uint32_t unit,void *world,void *object);
 static void retire_native_prop(unsigned slot,bool despawn);
 static bool native_prop_retired(NativeProp *prop);
 static void spawn_native_prop(unsigned slot,unsigned kind,const float point[3],ULONGLONG now);

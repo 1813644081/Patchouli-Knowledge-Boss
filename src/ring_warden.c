@@ -1696,16 +1696,6 @@ static void move_object(void *motion, uint32_t index, float dt, uint64_t r9, uin
             }
             return;
         }
-        float prop_point[3];
-        if (native_prop_move(entity,prop_point)) {
-            static bool prop_motion_logged;
-            if (!prop_motion_logged) { prop_motion_logged=true; api->log(owner,"[PROP-MOTION] native motion index %u entity %08x goal %.2f %.2f %.2f",index,entity,prop_point[0],prop_point[1],prop_point[2]); }
-            int32_t parent;
-            if (!read_value(manager->records,(size_t)index*0x84u+0x3Cu,&parent,sizeof parent) || parent!=-1) return;
-            memcpy(result,prop_point,sizeof prop_point);
-            memcpy((uint8_t *)manager->sources+(size_t)index*0x2Cu,prop_point,sizeof prop_point);
-            return;
-        }
         if (!is_small_stone_resource(resource) || !host_mission()) return;
         for (unsigned i = 0; i < SMALL_STONE_LIMIT; ++i) {
             if ((uint32_t)InterlockedCompareExchange(&small_stones[i].entity,0,0) == entity) {
@@ -2019,6 +2009,7 @@ static void unit_update(void *world, void *object)
     if (!initialization_committed || !runtime_core_ready) {original_update_unit(world,object);return;}
     uint32_t unit=0;
     const bool have_unit=read_value(object,8,&unit,sizeof unit);
+    if (have_unit && native_prop_pose(unit,world,object)) return;
     if (!original_world_animations) {
         if (have_unit && unit==(uint32_t)InterlockedCompareExchange(&visual_unit,0,0))
             apply_flight_root(unit);

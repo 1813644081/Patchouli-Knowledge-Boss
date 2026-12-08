@@ -362,6 +362,8 @@ static void test_finale_timeline(void)
     free(pool);fire_projectile=NULL;bolt_pool_verified=false;impact_rounds_ready=false;impact_bolts[0]=0;element_pool=NULL;
 }
 
+#include "prop_pose_regression.h"
+
 int main(void)
 {
     HfApi mock={.log=quiet_log,.read=fixture_read,.write=fixture_write,
@@ -422,7 +424,7 @@ int main(void)
     HfMotionManager motion={.count=1,.descriptors=&motion_descriptor,.records=motion_record,.positions=prop_motion_position,.sources=motion_source};
     int32_t parent=-1;memcpy(motion_record+0x3C,&parent,4);
     move_object(&motion,0,.016f,0,0,0);
-    assert(!memcmp(prop_motion_position,prop->goal,12) && !memcmp(motion_source,prop->goal,12));
+    assert(!memcmp(prop_motion_position,(float[3]){0},12) && !memcmp(motion_source,(float[3]){0},12)); /* props no longer write motion arrays */
     memset(prop_motion_position,0,12);memset(motion_source,0,12);parent=0;memcpy(motion_record+0x3C,&parent,4);
     move_object(&motion,0,.016f,0,0,0);assert(!memcmp(prop_motion_position,(float[3]){0},12));
     parent=-1;memcpy(motion_record+0x3C,&parent,4);prop->network=78;
@@ -628,6 +630,7 @@ int main(void)
     MetricTimer measured=metric_begin(.016f);metric_finish(&measured);assert(metric_frame_count==1 && metric_cpu_ms[0]>=0);
     measured=metric_begin(NAN);metric_finish(&measured);assert(metric_frame_count==1 && metric_frame_cursor==1);
     VirtualFree(first,0,MEM_RELEASE);VirtualFree(second,0,MEM_RELEASE);
+    test_prop_pose();
     puts("PASS: private component alias/read-only/write/readback/node-map refusal and donor preservation; native objective relocation/identity/generation/completion; prop retirement/world-motion/parent/network; movement; overhead; companion death/recovery; wire replay/host/epoch/malformed/termination; late-join dedup/tombstones; clock/latency; rolling 60-message budget; host-change suspension; complete direct-hook rollback; terrain; retired world; visual ownership/performance counters; finale exact layer counts/common corridor/real trajectory warning coverage/native-slot completion/source identity/lateness/end-window");
     return 0;
 }

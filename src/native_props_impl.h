@@ -25,20 +25,47 @@ static bool native_prop_health(uint32_t entity,int32_t *hp,uint32_t *life)
     return false;
 }
 
-static bool native_prop_move(uint32_t entity,float point[3])
+/* r79's root teleport + UpdateUnit also works for a carrier without a motion
+ * record. All prop positioning goes through this entry, never through Boss
+ * parenting or MoveObject's unrelated output arrays. */
+static _Thread_local bool native_prop_pose_busy;
+static bool native_prop_pose(uint32_t unit,void *world,void *object)
 {
-    for (unsigned i=0;i<NATIVE_PROP_COUNT;++i)
-        if (entity && entity==(uint32_t)native_props[i].entity) {
-            const NativeProp *prop=&native_props[i];
-            uint32_t stored=0,network=INVALID_NETWORK;HfRef resource=0;
-            const void *descriptor=describe_entity ? describe_entity(entity) : NULL;
-            if (prop->killed || !read_value(descriptor,8,&stored,4) || stored!=entity ||
-                !read_value(descriptor,0,&resource,8) || prop->kind>PROP_BOOK || resource!=native_prop_resources[prop->kind] ||
-                !read_value(descriptor,16,&network,4) || (prop->network && prop->network!=network) ||
-                !encounter_point_valid(prop->goal)) return false;
-            memcpy(point,native_props[i].goal,3*sizeof(float));
-            return true;
-        }
+    if (native_prop_pose_busy || !initialization_committed || !runtime_core_ready || !unit ||
+        !world || !object || !original_update_unit || (!unit_teleport_local_position && !set_local_position)) return false;
+    for (unsigned i=0;i<NATIVE_PROP_COUNT;++i) {
+        NativeProp *prop=&native_props[i];
+        if (prop->unit!=unit || !prop->entity) continue;
+        prop->pose_ready=false;
+        NativeIdentity identity;
+        if (prop->killed || prop->linked || prop->anchor || prop->kind>PROP_BOOK || prop->world!=world ||
+            !encounter_point_valid(prop->goal) ||
+            !native_identity((uint32_t)prop->entity,native_prop_resources[prop->kind],prop->network,unit,world,&identity) ||
+            unit_from_handle(unit)!=object) return false;
+        int32_t hp=0;uint32_t life=0;
+        if (native_prop_health(identity.entity,&hp,&life) && (life>=2 || (prop->seen_alive && hp<=0))) return false;
+        const uint32_t epoch=combat_epoch;
+        float goal[3];memcpy(goal,prop->goal,sizeof goal);
+        native_prop_pose_busy=true;
+        if (unit_teleport_local_position) unit_teleport_local_position(unit,0,goal);
+        else set_local_position(unit,0,goal);
+        /* A native callback may retire/reuse this slot. Never submit a stale
+         * object after the teleport returns. The original bypasses our hook. */
+        bool same=epoch==combat_epoch && (uint32_t)prop->entity==identity.entity && !prop->killed &&
+            prop->unit==unit && prop->world==world &&
+            native_identity(identity.entity,identity.resource,identity.network,unit,world,NULL) && unit_from_handle(unit)==object;
+        if (same) original_update_unit(world,object);
+        same=same && epoch==combat_epoch && (uint32_t)prop->entity==identity.entity && !prop->killed &&
+            prop->unit==unit && prop->world==world &&
+            native_identity(identity.entity,identity.resource,identity.network,unit,world,NULL) && unit_from_handle(unit)==object;
+        float actual[3];
+        if (same && entity_position(identity.entity,actual))
+            prop->pose_ready=fabsf(actual[0]-goal[0])<.05f && fabsf(actual[1]-goal[1])<.05f && fabsf(actual[2]-goal[2])<.05f;
+        native_prop_pose_busy=false;
+        /* Consumed even if a callback retired it: the hook must not call the
+         * original a second time or dereference the retired object. */
+        return true;
+    }
     return false;
 }
 
@@ -77,7 +104,7 @@ static void retire_native_prop(unsigned slot,bool despawn)
     prop->world=NULL;
     prop->linked=false;
     prop->deadline=0;
-    prop->initialized=false;
+    prop->initialized=prop->pose_ready=false;
     clear_construct_metadata(entity);
     prop->health=0;
     prop->killed=prop->health_initialized=prop->seen_alive=false;
@@ -117,6 +144,7 @@ static void tick_native_props(ULONGLONG now)
     for (unsigned i=0;i<NATIVE_PROP_COUNT;++i) {
         NativeProp *prop=&native_props[i];
         const uint32_t entity=(uint32_t)prop->entity;
+        prop->pose_ready=false;
         if (!entity) continue;
         uint32_t stored=0,network=INVALID_NETWORK;HfRef resource=0;
         const void *descriptor=describe_entity ? describe_entity(entity) : NULL;
@@ -136,10 +164,9 @@ static void tick_native_props(ULONGLONG now)
         if (unit && !native_identity(entity,resource,prop->network,0,prop->world,&witnessed)) continue;
         if (unit && prop->unit && unit!=prop->unit && unit_from_handle(prop->unit)) continue;
         if (unit) prop->world=witnessed.world;
-        if (unit!=prop->unit) {prop->unit=unit;prop->initialized=false;}
+        if (unit!=prop->unit) {prop->unit=unit;prop->initialized=prop->pose_ready=false;}
         if (network && network<INVALID_NETWORK) prop->network=network;
-        /* Only MoveObject commits the physical carrier's world-space goal.
-         * This tick updates the decorative visual from the resulting carrier. */
+        /* Native root submission below does not require a MoveObject record. */
         if (log_props) api->log(owner,"[NATIVE-PROP] slot=%u entity=%08x network=%08x unit=%08x initialized=%u",i,entity,prop->network,unit,prop->initialized);
         int32_t hp; uint32_t life;
         if (prop->killed) {hp=0;life=2;}
@@ -172,8 +199,11 @@ static void tick_native_props(ULONGLONG now)
             if (prop->initialized)
                 api->log(owner,"Native prop %08x acquired unit %08x, HP %d, actual hurt actor %08x",entity,unit,prop->health,actor);
         }
+        native_prop_pose(unit,prop->world,unit_from_handle(unit));
         float point[3];
-        if (!entity_position(entity,point)) continue;
+        if (!prop->pose_ready || !entity_position(entity,point)) continue;
+        if (log_props) api->log(owner,"[PROP-POSE] slot=%u entity=%08x unit=%08x goal=%.2f,%.2f,%.2f actual=%.2f,%.2f,%.2f",
+            i,entity,unit,prop->goal[0],prop->goal[1],prop->goal[2],point[0],point[1],point[2]);
         const HfRef graphic=prop->kind==PROP_TOWER ? small_stone_visuals[METAL] : grimoire_resource;
         if (!prop->visual) {
             prop->visual=ground_visual(graphic,point,prop->kind==PROP_TOWER ? tower_visual_scale : 1.8f,true);
