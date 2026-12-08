@@ -36,7 +36,7 @@ static void accept_finale_blind(const FinaleBlindPacket *packet,uint32_t avatar,
 }
 static void tick_finale_blind(ULONGLONG now)
 {
-    const uint32_t avatar=equipment_probe.avatar;
+    const uint32_t avatar=local_player_avatar;
     AcquireSRWLockShared(&finale_blind_lock);const uint32_t bound=finale_blind_visual.avatar;ReleaseSRWLockShared(&finale_blind_lock);
     if (bound && (bound!=avatar || !living_avatar(bound))) clear_finale_blind_visual();
     if (host_mission()) {if (finale_local_blind.serial) accept_finale_blind(&finale_local_blind,avatar,now);return;}
@@ -62,6 +62,6 @@ static void finale_blind(ULONGLONG now)
     }
     finale_local_blind=packet;
     encounter_share_set(owner,finale_blind_share_key,&packet,sizeof packet);
-    accept_finale_blind(&packet,equipment_probe.avatar,now);
+    accept_finale_blind(&packet,local_player_avatar,now);
     api->log(owner,"[FINALE-BLIND] independent visual %u ms, victims %u; native status settings unchanged",LAST_BLIND_MS,packet.count);
 }

@@ -280,7 +280,6 @@ static HfMod *owner;
 static bool initialization_committed,runtime_core_ready,runtime_records_ready,runtime_projectiles_ready;
 static bool encounter_can_begin(void)
 {return initialization_committed && runtime_core_ready && runtime_records_ready && runtime_projectiles_ready;}
-#include "touhou_stratagems.h"
 static HfRef boss_resource;
 static uint32_t group_key;
 static BossInstance boss = {.entity = INVALID_ENTITY, .health_index = UINT32_MAX};
@@ -289,7 +288,7 @@ static unsigned last_finale_shared_stage;
 static bool encounter_over;
 static volatile LONG pending_boss_death;
 static uint32_t combat_epoch;
-static uint32_t equipment_epoch;
+static uint32_t local_player_avatar;
 static bool combat_authority_lost;
 static bool combat_clock_valid;
 static int32_t combat_clock_offset;
@@ -333,7 +332,6 @@ static HfFn_FireProjectile fire_projectile,native_fire_projectile;
 static void replicated_fire_projectile(void *,uint32_t,const float *,const float *,uint32_t,uint32_t,uint64_t);
 static void clear_combat_transport(void);
 static void replicate_shot_end(uint32_t ticket);
-static bool request_pack_supply(uint32_t avatar,uint32_t pack);
 static HfFn_QueueDamage queue_damage;
 static HfFn_QueueStatusRequest queue_status;
 static HfFn_EntityDescriptor describe_entity;
@@ -1364,14 +1362,16 @@ static void try_monolith_spawn(ULONGLONG now)
 }
 #endif
 
-static void probe_local_avatar(uint32_t entity);
+static void track_local_player(uint32_t entity) {local_player_avatar=entity;}
+static void local_weapon_changed(HfMod *mod,const HfWeaponEvent *event,void *user)
+{(void)mod;(void)user;if(initialization_committed && event->avatar)track_local_player(event->avatar);}
 
 static void player_arrived(HfMod *mod,const HfPlayerEvent *event,void *user)
 {
     if (!initialization_committed) return;
     (void)mod;(void)user;
     if (event->local) {
-        probe_local_avatar(event->entity);
+        track_local_player(event->entity);
         reset_boss_hud();
     }
 #ifdef PATCHOULI_MISSION_TEST
@@ -1394,7 +1394,7 @@ static void player_fell(HfMod *mod,const HfPlayerEvent *event,void *user)
 {
     if (!initialization_committed) return;
     (void)mod;(void)user;
-    if (event->local) probe_local_avatar(0);
+    if (event->local) track_local_player(0);
     for (unsigned i=0;i<MAX_BOSS_PLAYERS;++i)
         if (event->peer && observed_peers[i]==event->peer) observed_players[i]=0;
 }
@@ -2446,31 +2446,17 @@ static uint64_t request_explosion(void *queue, const float *position, uint32_t t
                                       s7, s8, s9, s10, s11, s12, s13, s14, s15);
 }
 
-#include "equipment_actions_probe.h"
-#include "equipment_actions.h"
 
-static HfFn_InitHitInfo trace_ally_hit_original;
-static volatile LONG elemental_ally_fired, elemental_ally_hit;
+static HfFn_InitHitInfo native_hit_original;
 
-static void trace_elemental_ally_hit(uint64_t context, void *hit, uint32_t kind, uint32_t arg,
+static void trace_native_hit(uint64_t context, void *hit, uint32_t kind, uint32_t arg,
                                      uint64_t s5, void *source, uint64_t s7)
 {
     native_hit_target=native_hit_node=0;
-    trace_ally_hit_original(context, hit, kind, arg, s5, source, s7);
+    native_hit_original(context, hit, kind, arg, s5, source, s7);
     if (kind==0) {
         read_value(hit,0x20,&native_hit_target,sizeof native_hit_target);
         read_value(source,0x1C,&native_hit_node,sizeof native_hit_node);
-    }
-    uint32_t damage, target;
-    if (kind != 0 || !read_value(source, 0x24, &damage, sizeof damage) || !damage) return;
-    for (unsigned i = 0; i < ALLY_AMMO_COUNT; ++i) {
-        if (damage != elemental_ally_damages[i] || !read_value(hit, 0x20, &target, sizeof target) ||
-            !target || target == INVALID_ENTITY) continue;
-        const LONG bit = 1L << i;
-        if (!(InterlockedOr(&elemental_ally_hit, bit) & bit))
-            api->log(owner, "Elemental Ally hit target %08x with private damage %u, status slot %u",
-                     target, damage, elemental_ally_ammo[i].status);
-        break;
     }
 }
 
@@ -2483,52 +2469,7 @@ static uint64_t start_ability(void *manager, uint32_t entity, uint32_t ability, 
         api->log(owner, "Boss donor ability %u suppressed, mode %u", ability, mode);
         return 0;
     }
-    probe_equipment_ability(entity, ability, mode);
     return original_start_ability(manager, entity, ability, mode, speed, s6, s7);
-}
-
-typedef struct {
-    BoltVisual bolt;
-    uint32_t shooter;
-    float ray[3];
-} AllyTracer;
-static SRWLOCK ally_tracer_lock=SRWLOCK_INIT;
-static AllyTracer ally_tracers[96];
-static unsigned ally_tracer_count;
-static HfProjectileSystem *ally_tracer_pool;
-static uint32_t ally_tracer_logged;
-
-static void queue_ally_tracer(HfProjectileSystem *pool,uint32_t before,uint32_t type,uint32_t shooter,
-                              unsigned ammo,const uint8_t *transform)
-{
-    static const unsigned variants[]={FIRE,WOOD,WATER};
-    uint32_t counter;
-    float origin[3],ray[3];
-    if (!pool || ammo>=ALLY_AMMO_COUNT || !read_value(pool,PROJECTILE_COUNTER,&counter,sizeof counter) ||
-        counter-before>16 || !read_value(transform,0x30,origin,sizeof origin) ||
-        !read_value(transform,0x10,ray,sizeof ray)) return;
-    const float length=hypotf(horizontal_range(ray,(const float[3]){0}),ray[2]);
-    if (!isfinite(length) || length<.5f || length>2.0f) return;
-    for (unsigned i=0;i<3;++i) ray[i]/=length;
-    for (uint32_t ticket=before;ticket!=counter;++ticket) {
-        const uint32_t slot=ticket&(PROJECTILE_SLOTS-1u);
-        uint32_t entity;
-        if (!read_value(pool,PROJECTILE_SOURCE+slot*PROJECTILE_SOURCE_STRIDE,&entity,sizeof entity)) continue;
-        const BoltVisual bolt={.ticket=ticket,.type=type,.entity=entity,.variant=variants[ammo]};
-        float point[3];
-        if (!bolt_mesh_position(pool,counter,&bolt,point) ||
-            hypotf(horizontal_range(point,origin),point[2]-origin[2])>3.0f) continue;
-        AcquireSRWLockExclusive(&ally_tracer_lock);
-        if (ally_tracer_pool!=pool) {
-            ally_tracer_pool=pool;
-            ally_tracer_count=0;
-        }
-        if (ally_tracer_count<sizeof ally_tracers/sizeof ally_tracers[0]) {
-            ally_tracers[ally_tracer_count++]=(AllyTracer){.bolt=bolt,.shooter=shooter,.ray={ray[0],ray[1],ray[2]}};
-        }
-        ReleaseSRWLockExclusive(&ally_tracer_lock);
-        return;
-    }
 }
 
 static void realize_pellet(void *manager, uint32_t index, uint32_t type, const uint8_t *transform,
@@ -2539,18 +2480,7 @@ static void realize_pellet(void *manager, uint32_t index, uint32_t type, const u
         original_pellet(manager,index,type,transform,shooter,s6,s7,s8,s9,s10,s11,s12);return;
     }
     if (shooter == INVALID_ENTITY || (shooter != boss.entity && (type != NATIVE_BOLT || !matches_boss(shooter)))) {
-        unsigned ammo=ALLY_AMMO_COUNT;
-        for (unsigned i=0;i<ALLY_AMMO_COUNT;++i) if (type && type==elemental_ally_bolts[i]) { ammo=i; break; }
-        HfProjectileSystem *pool=bolt_pool_verified ? hf_global_ProjectileSystem(owner) : NULL;
-        uint32_t before=0;
-        const bool trace=read_value(pool,PROJECTILE_COUNTER,&before,sizeof before);
         original_pellet(manager, index, type, transform, shooter, s6, s7, s8, s9, s10, s11, s12);
-        if (ammo<ALLY_AMMO_COUNT) {
-            const LONG bit=1L<<ammo;
-            if (!(InterlockedOr(&elemental_ally_fired,bit)&bit))
-                api->log(owner,"Elemental Ally fired projectile type %u from entity %08x",type,shooter);
-            if (trace) queue_ally_tracer(pool,before,type,shooter,ammo,transform);
-        }
         return;
     }
     if (!boss.stock_pellet_logged) {
@@ -3339,45 +3269,6 @@ static void update_bolt_meshes(bool clear)
     if (clear) bolt_mesh_pool = NULL;
 }
 
-static void show_ally_tracers(bool clear)
-{
-    AllyTracer pending[sizeof ally_tracers/sizeof ally_tracers[0]];
-    unsigned count=0;
-    HfProjectileSystem *pool;
-    AcquireSRWLockExclusive(&ally_tracer_lock);
-    pool=ally_tracer_pool;
-    if (!clear) {
-        count=ally_tracer_count;
-        memcpy(pending,ally_tracers,count*sizeof pending[0]);
-    } else ally_tracer_pool=NULL;
-    ally_tracer_count=0;
-    ReleaseSRWLockExclusive(&ally_tracer_lock);
-    if (clear) ally_tracer_logged=0;
-    if (!count || pool!=hf_global_ProjectileSystem(owner) || !can_get_resource || !unit_from_handle) return;
-    uint32_t counter;
-    if (!read_value(pool,PROJECTILE_COUNTER,&counter,sizeof counter)) return;
-    if (bolt_mesh_pool && bolt_mesh_pool!=pool) update_bolt_meshes(true);
-    for (unsigned i=0;i<count && bolt_mesh_count<BOLT_MESH_LIMIT;++i) {
-        BoltVisual bolt=pending[i].bolt;
-        const HfRef resource=bolt_mesh_resources[bolt.variant];
-        float point[3],pose[16];
-        if (!can_get_resource(UNIT_RESOURCE_TYPE,resource) || !bolt_mesh_position(pool,counter,&bolt,point)) continue;
-        const uint32_t source=entity_unit(pending[i].shooter);
-        void *world;
-        if (!source || !read_value(unit_from_handle(source),0x18,&world,sizeof world) || !world) continue;
-        oriented_pose(point,pending[i].ray,.50f,pose);
-        for (unsigned axis=4;axis<7;++axis) pose[axis]*=3.2f;
-        bolt.unit=spawn_visual(world,resource,pose);
-        if (!bolt.unit) continue;
-        bolt_mesh_pool=pool;
-        bolt_meshes[bolt_mesh_count++]=bolt;
-        const uint32_t bit=1u<<bolt.variant;
-        if (!(ally_tracer_logged&bit)) {
-            ally_tracer_logged|=bit;
-            api->log(owner,"Elemental Ally rendered tracer for native round %u resource %016llx",bolt.type,(unsigned long long)resource);
-        }
-    }
-}
 
 static void tag_element_hit(const HfDamageEvent *hit, ULONGLONG now)
 {
@@ -4008,15 +3899,9 @@ static void fire_spell_wave(void *system, const PhaseTuning *tuning)
 
 #include "koakuma.h"
 #include "combat_transport.h"
-#include "equipment_network.h"
 static unsigned metric_extra_native_entities(void)
 {
-    unsigned count=0;for (unsigned i=0;i<MAX_BOSS_PLAYERS;++i) count+=ally_barriers[i].entity!=0;
-    for (unsigned i=0;i<128;++i) if (barrier_charges[i].retiring_entity && !barrier_previous_retired(&barrier_charges[i])) {
-        bool counted=false;
-        for (unsigned j=0;j<MAX_BOSS_PLAYERS;++j) if (ally_barriers[j].entity==barrier_charges[i].retiring_entity) counted=true;
-        if (!counted) ++count;
-    }
+    unsigned count=0;
     for (unsigned i=0;i<NATIVE_PROP_COUNT;++i) count+=!native_prop_retired(&native_props[i]);
     for (unsigned i=0;i<SMALL_STONE_LIMIT;++i) if (!small_stones[i].entity) count+=stone_slot_occupied(i);
     count+=native_retirement_live(retired_shield_entity,phase_shield_resource,retired_shield_network,retired_shield_unit,retired_shield_world);
@@ -4289,7 +4174,6 @@ static void step_attack(const float position[3], const float target[3], ULONGLON
     }
 }
 
-#include "equipment_details.h"
 
 #if PATCHOULI_NATIVE_MISSION
 #include "native_assassination.h"
@@ -4309,7 +4193,6 @@ static void spawned(HfMod *mod, const HfSpawnEvent *event, void *user)
 #if PATCHOULI_NATIVE_MISSION && PATCHOULI_DIAGNOSTICS
     probe_spawn(event);
 #endif
-    if (event->entity && event->entity != INVALID_ENTITY) track_equipment_detail(event);
     if (construct_spawn_event(event)) return;
 
 #ifdef PATCHOULI_MISSION_TEST
@@ -4322,8 +4205,6 @@ static void spawned(HfMod *mod, const HfSpawnEvent *event, void *user)
         entrances[1]=(EntranceEffect){.entity=event->entity,.start=GetTickCount64()};
         return;
     }
-    if (equipment_probe.barrier && event->resource == equipment_probe.barrier)
-        api->log(owner, "Equipment trace SH-51 barrier spawned: %08x", event->entity);
     if (event->resource == HF_ENTITY_MONOLITH && !monolith_anchor_ready) {
         monolith_entity = event->entity;
         return;
@@ -4379,21 +4260,15 @@ static void killed(HfMod *mod, const HfKillEvent *event, void *user)
 
 static void mission_end(HfMod *mod, const HfStateEvent *event, void *user)
 {
+    local_player_avatar=0;
     if (!initialization_committed) return;
     (void)mod;
     (void)event;
     (void)user;
     for (unsigned i=0;i<32;++i) if (construct_network[i].entity) clear_construct_metadata(construct_network[i].entity);
-    update_equipment_details(true);
-    reset_equipment_actions();
-    memset(supply_replay,0,sizeof supply_replay);supply_sequence=0;
-    reset_equipment_probe();
     damage_audit_rpc_count=damage_audit_apply_count=0;
     tick_entrances(0,true);
-    show_ally_tracers(true);
     update_bolt_meshes(true);
-    InterlockedExchange(&elemental_ally_fired, 0);
-    InterlockedExchange(&elemental_ally_hit, 0);
     clear_arsenal();
     update_moon_rings(0,true);
     clear_meteor_warnings();
@@ -4527,7 +4402,6 @@ static void tick(HfMod *mod, float dt, void *user)
     (void)mod;
     (void)user;
     const uint32_t state = api->game_state(owner);
-    set_ally_icon(state);
     const ULONGLONG now = GetTickCount64();
     metric_poll(now);
     const uint32_t death=(uint32_t)InterlockedExchange(&pending_boss_death,0);
@@ -4540,7 +4414,6 @@ static void tick(HfMod *mod, float dt, void *user)
         if (sky.world && now>=sky.next) {reset_encounter_sky();if (sky.world) sky.next=now+100u;}
         return;
     }
-    retain_equipment_packages(now);
     if (now >= next_finale_prepare && (!finale_package_resident || !finale_blast_ready)) {
         next_finale_prepare = now + 1500u;
         if (!finale_package_resident)
@@ -4556,8 +4429,6 @@ static void tick(HfMod *mod, float dt, void *user)
         next_impact_prepare = now + 1200u;
         prepare_impact_rounds();
     }
-    poll_equipment_actions();
-    tick_equipment_actions(now);
     if (now>=next_status_refresh && queue_status && host_simulates_boss()) {
         next_status_refresh=now+200u;
         for (unsigned i=0;i<MAX_BOSS_PLAYERS;++i) {
@@ -4566,7 +4437,6 @@ static void tick(HfMod *mod, float dt, void *user)
                 if (now<status_until[i][element]) queue_status(NULL,elemental_effects[element],status_targets[i],100,boss.entity,0);
         }
     }
-    update_equipment_details(false);
     tick_combat_transport(now);
     if (combat_authority_lost) {clear_finale_blind_visual();return;}
     tick_finale_blind(now);
@@ -4584,7 +4454,6 @@ static void tick(HfMod *mod, float dt, void *user)
     update_stone_bursts(now, false);
     update_moon_rings(now,false);
     tick_entrances(now,false);
-    show_ally_tracers(false);
     update_bolt_meshes(false);
     update_finale_flash(now);
     if (boss.entity != INVALID_ENTITY && host_simulates_boss()) {
@@ -4813,7 +4682,7 @@ static void ready(HfMod *mod, HfEvent event, void *user)
     runtime_core_ready=describe_entity && native_fire_projectile && bolt_pool_verified && queue_status && shield_record &&
         original_request_explosion && remove_entity && original_world_link && set_visibility &&
         original_apply_damage && original_update_unit &&
-        original_move_object && trace_ally_hit_original && request_entity_spawn && unit_from_handle && node_position &&
+        original_move_object && native_hit_original && request_entity_spawn && unit_from_handle && node_position &&
         node_count && set_velocity && set_local_position && set_local_rotation && set_local_scale &&
         actor_by_name && enable_unit_actors && unit_physics_handles && zone_of_node && unit_resource_name &&
         boss_hud_screen && can_get_resource && spawn_world_unit && (destroy_world_unit || queue_world_unit_destroy);
@@ -5019,8 +4888,6 @@ HF_MOD_EXPORT int hellforge_mod_init(const HfApi *hf, HfMod *mod)
         meteor_warning_resources[i]=hf->resource_hash(name);
     }
     moon_ring_resource=hf->resource_hash("codex/ring_warden/effect/moon_impact_ring");
-    equipment_meshes[0] = hf->resource_hash("codex/ring_warden/effect/elemental_ally_mount");
-    equipment_meshes[1] = hf->resource_hash("codex/ring_warden/effect/supply_warp_module");
     moon_marker_resource=hf->resource_hash("codex/ring_warden/effect/moon_marker");
     shield_impact_resource = hf->resource_hash(SHIELD_IMPACT_UNIT);
     for (unsigned i = 0; i < ELEMENT_COUNT; ++i) small_stone_visuals[i] = hf->resource_hash(small_stone_names[i]);
@@ -5054,12 +4921,7 @@ HF_MOD_EXPORT int hellforge_mod_init(const HfApi *hf, HfMod *mod)
     if (!register_impact_rounds(hf, mod)) goto init_failed;
     if (!register_meteor_probe(hf,mod) || !register_terrain_query(hf,mod) || !register_motion_query(hf,mod)) goto init_failed;
     else if (hf_on_explosion(mod, moon_impact, NULL, 0)) hf->log(mod, "Boss moon visual impact listener unavailable");
-    if (!register_touhou_page(hf, mod)) hf->log(mod, "Touhou stratagem page unavailable");
-    if (hf_on_state(mod, ally_icon_state, NULL, 0) ||
-        hf_on_entities_ready(mod, verify_equipment_records, NULL) ||
-        hf_on_projectiles_ready(mod, prepare_elemental_damage, NULL) ||
-        hf_on_entities_ready(mod, prepare_elemental_magazine, NULL)) goto init_failed;
-    register_equipment_observers(mod);
+    if (hf_on_weapon(mod,local_weapon_changed,NULL,0)) goto init_failed;
     register_damage_audit(mod);
     if (!hf->subscribe || !hf->subscribe(mod,HF_ON_MESSAGE,combat_message,NULL,0)) goto init_failed;
     const HfEnemy enemy = {
@@ -5092,7 +4954,7 @@ HF_MOD_EXPORT int hellforge_mod_init(const HfApi *hf, HfMod *mod)
 #if PATCHOULI_NATIVE_MISSION && PATCHOULI_DIAGNOSTICS
     subscribe_mission_probe(mod);
 #endif
-    if (hf_hook_InitHitInfo(mod, trace_elemental_ally_hit, &trace_ally_hit_original, 0)) goto init_failed;
+    if (hf_hook_InitHitInfo(mod, trace_native_hit, &native_hit_original, 0)) goto init_failed;
     if (hf_on_projectiles_ready(mod,verify_core_projectiles,NULL)) goto init_failed;
     initialization_committed=true;
     hf->log(mod, "Registered boss %016llx, group %08x, Illuminate monolith N%d-N%d, mission cap 1",
@@ -5109,7 +4971,6 @@ HF_MOD_EXPORT int hellforge_mod_unload(const HfApi *hf, HfMod *mod, uint32_t rea
     reset_encounter_sky();
     (void)hf;
     (void)mod;
-    if (reason == HF_UNLOAD_REMOVE) reset_equipment_actions();
     reset_boss_hud();
     if (boss_warning_screen && hf->ui_close) {
         hf->ui_close(mod,boss_warning_screen);

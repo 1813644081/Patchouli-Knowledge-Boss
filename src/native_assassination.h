@@ -271,10 +271,7 @@ static void assassination_ui_text1(void *element,uint32_t id) {assassination_ui_
 static HfRef custom_ui_image(HfRef resource)
 {
     if (resource && resource==assassination_icon) return resource;
-    if (resource==api->resource_hash("codex/ring_warden/icons/elemental_ally") ||
-        resource==api->resource_hash("codex/ring_warden/icons/elemental_ally_hud")) return 0;
     if (assassination_stock_icon(resource)) return assassination_icon;
-    if (resource==api->resource_hash("codex/ring_warden/icons/experimental_supply_pack")) return resource;
     return 0;
 }
 
@@ -307,21 +304,13 @@ static void assassination_icon_image(void *element,HfRef resource)
     mission_image_uv(element);
 }
 
-static void diagnose_ally_image(void *element,HfRef resource,unsigned method)
+static void diagnose_mission_image(void *element,HfRef resource,unsigned method)
 {
     if (assassination_card_scope || native_assassination_active()) {
         static unsigned cards;
         if (cards++<32) api->log(owner,"[AS-CARD-IMAGE] method=%u resource=%016llx",method,(unsigned long long)resource);
     }
-    if (resource!=api->resource_hash("codex/ring_warden/icons/elemental_ally") &&
-        resource!=api->resource_hash("codex/ring_warden/icons/elemental_ally_hud")) return;
-    static unsigned seen[3];
-    if (method>=3 || seen[method]++>=8) return;
-    void *frames[8]={0};const USHORT count=RtlCaptureStackBackTrace(1,8,frames,NULL);
-    float uv[8]={0};read_value(element,0x114,uv,16);read_value(element,0x134,uv+4,16);
-    api->log(owner,"[ALLY-IMAGE] method=%u resource=%016llx image=%p uv=%.3f/%.3f/%.3f/%.3f sub=%.3f/%.3f/%.3f/%.3f",method,(unsigned long long)resource,element,
-        uv[0],uv[1],uv[2],uv[3],uv[4],uv[5],uv[6],uv[7]);
-    for (unsigned i=0;i<count;++i) api->log(owner,"[ALLY-IMAGE] frame[%u]=%p",i,frames[i]);
+
 }
 
 static void assassination_sprite(void *element,HfRef sprite,uint8_t zero)
@@ -332,7 +321,7 @@ static void assassination_sprite(void *element,HfRef sprite,uint8_t zero)
         if (fallback) mission_sprite_original(element,fallback,zero);
         if (assassination_image_ready(custom)) assassination_icon_image(element,custom);
     } else mission_sprite_original(element,sprite,zero);
-    diagnose_ally_image(element,sprite,0);
+    diagnose_mission_image(element,sprite,0);
 }
 static void assassination_image(void *element,HfRef resource)
 {
@@ -342,7 +331,7 @@ static void assassination_image(void *element,HfRef resource)
         if (fallback) mission_sprite_original(element,fallback,0);
         if (assassination_image_ready(custom)) assassination_icon_image(element,custom);
     } else mission_image_original(element,resource);
-    diagnose_ally_image(element,resource,1);
+    diagnose_mission_image(element,resource,1);
 }
 static void assassination_base_image(void *element,HfRef base,HfRef resource,uint8_t zero)
 {
@@ -352,7 +341,7 @@ static void assassination_base_image(void *element,HfRef base,HfRef resource,uin
         else {const HfRef fallback=assassination_fallback_icon();if (fallback) mission_sprite_original(element,fallback,zero);}
         if (assassination_image_ready(custom)) assassination_icon_image(element,custom);
     } else mission_base_original(element,base,resource,zero);
-    diagnose_ally_image(element,resource,2);
+    diagnose_mission_image(element,resource,2);
 }
 
 static bool assassination_enable_definition(bool enabled)
