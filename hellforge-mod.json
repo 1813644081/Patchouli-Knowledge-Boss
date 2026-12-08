@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "codex.illuminate-ring-warden",
+  "name": "帕秋莉·诺蕾姬 / Patchouli Knowledge",
+  "version": "0.8.11-rc.15",
+  "description": "帕秋莉修复候选 rc.15：原生查询避障、任务/构造物/联机战备/天空参数/音频及独立封包修复；按用户要求暂缓原生激光，保留现有脉冲激光，游戏验收待完成。",
+  "gameplay": true,
+  "code": {
+    "dll": "ring_warden.dll",
+    "sdk": 20,
+    "prebuilt": false,
+    "game": "25480438"
+  }
+}
