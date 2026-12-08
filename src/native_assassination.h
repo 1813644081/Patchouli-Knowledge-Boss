@@ -109,6 +109,7 @@ static void assassination_place_monolith(void *spawn)
         api->log(owner,"[ASSASSINATION] Monolith %08x requested beside native hunt target",result);
     }
 }
+#include "native_mission_write.h"
 #include "native_mission_delta.h"
 
 static bool native_assassination_active(void)
@@ -590,10 +591,14 @@ static bool assassination_prepare_objective(void)
     uint8_t rows[162][0x380];
     if (!game || size<0x37b0000u || api->read(game+0x3773420u,rows,sizeof rows)) return false;
     unsigned donor_row=162, map_row=162;
+    assassination_entry_row=UINT32_MAX;
     for (unsigned i=0;i<162;++i) {
         const uint8_t *row=rows[i];
         uint32_t entry_id;memcpy(&entry_id,row,4);
-        if (entry_id==assassination_entry_id) assassination_entry_row=i;
+        if (entry_id==assassination_entry_id) {
+            if (assassination_entry_row!=UINT32_MAX) return false;
+            assassination_entry_row=i;continue;
+        }
         if (!row[4] || row[0x34]!=1) continue;
         uint32_t faction,min,max;
         HfRef mode;
@@ -657,10 +662,11 @@ static bool assassination_prepare_objective(void)
     return true;
 }
 
+static uintptr_t assassination_published_at;
+static uint8_t assassination_original_row[0x380],assassination_published_row[0x380];
 static bool assassination_install_table(void)
 {
     if (assassination_publication_fault) return false;
-    if (assassination_installed) return assassination_row==assassination_entry_row;
     if (!assassination_records_ready || !assassination_text_original || !assassination_spawn_original ||
         !assassination_update_original || !assassination_stage_original || !assassination_native_spawn_original) return false;
     size_t size;
@@ -681,6 +687,12 @@ static bool assassination_install_table(void)
     memcpy(&entry_id,rows[free_row],4);memcpy(&map_faction,rows[assassination_map_row]+8,4);
     memcpy(map_levels,rows[assassination_map_row]+12,sizeof map_levels);
     if (entry_id!=assassination_entry_id || (map_faction&255u)!=4 || map_levels[0]>10 || map_levels[1]<10) return false;
+    const uintptr_t destination=game+0x3773420u+free_row*0x380u;
+    if (assassination_published_at==destination &&
+        memcmp(rows[free_row],assassination_original_row,sizeof assassination_original_row) &&
+        memcmp(rows[free_row],assassination_published_row,sizeof assassination_published_row)) {
+        api->log(owner,"[AS-TABLE] mission row changed by another owner; publication refused");return false;
+    }
     uint8_t made[0x380];memcpy(made,rows[template_row],sizeof made);
     memcpy(made,rows[free_row],4);made[4]=1;
     const uint32_t faction=4,level=10;
@@ -709,7 +721,7 @@ static bool assassination_install_table(void)
     memcpy(made+0x378,&assassination_icon,8);
     uint32_t id;
     memcpy(&id,made,4);
-    uintptr_t lists[25];uint32_t originals[25][32][2];
+    uintptr_t lists[25];uint32_t originals[25][32][2],proposed[25][32][2];
     unsigned added=0;
     for (unsigned op=0;op<25;++op) {
         uint32_t faction,range[2],entries[32][2];
@@ -718,10 +730,18 @@ static bool assassination_install_table(void)
         if (!read_value((void *)base,0xC,range,sizeof range)) return false;
         if (range[0]>level || level>range[1]) continue;
         if (api->read(base+0x38,entries,sizeof entries)) return false;
-        unsigned empty=0;while (empty<32 && entries[empty][0]) ++empty;
-        if (empty==32) continue;
+        unsigned empty=0,existing=0;
+        while (empty<32 && entries[empty][0]) ++empty;
+        for (unsigned n=0;n<32;++n) if (entries[n][0]==id) ++existing;
+        if (existing>1) return false;
+        if (!existing && empty==32) continue;
         lists[added]=base+0x38;memcpy(originals[added],entries,sizeof entries);
-        ++added;
+        if (!existing) {
+            const float priority=1e30f;
+            memmove(entries+1,entries,empty*sizeof entries[0]);
+            entries[0][0]=id;memcpy(&entries[0][1],&priority,4);
+        }
+        memcpy(proposed[added],entries,sizeof entries);++added;
     }
     if (!added) {
         if (!assassination_layout_logged) {
@@ -730,24 +750,25 @@ static bool assassination_install_table(void)
         }
         return false;
     }
-    const uintptr_t destination=game+0x3773420u+free_row*0x380u;
-    if (!writable_record((void *)destination,sizeof made) || !record_bytes_match(destination,rows[free_row],sizeof made)) return false;
+    if (!assassination_native_table_span(destination,sizeof made) || !record_bytes_match(destination,rows[free_row],sizeof made)) return false;
     for (unsigned i=0;i<added;++i)
-        if (!writable_record((void *)lists[i],sizeof originals[i]) || !record_bytes_match(lists[i],originals[i],sizeof originals[i])) return false;
+        if (!assassination_native_table_span(lists[i],sizeof originals[i]) || !record_bytes_match(lists[i],originals[i],sizeof originals[i])) return false;
     HfRef map_delta=0;memcpy(&map_delta,rows[assassination_map_row]+0x360,8);
-    if (!assassination_delta && !assassination_make_delta(map_delta)) return false;
+    if (!assassination_make_delta(map_delta)) {
+        api->log(owner,"[AS-TABLE] private launch delta not ready; mission not published");return false;
+    }
     memcpy(made+0x360,&assassination_delta,8);
+    /* Recheck snapshots after delta preparation, before publishing any row. */
+    if (!record_bytes_match(destination,rows[free_row],sizeof made)) return false;
+    for (unsigned i=0;i<added;++i)
+        if (!record_bytes_match(lists[i],originals[i],sizeof originals[i])) return false;
     unsigned attempted=0;
-    bool row_ok=record_write_verified(destination,made,sizeof made);
+    bool row_ok=record_bytes_match(destination,made,sizeof made) || assassination_table_write(destination,made,sizeof made);
     unsigned written=0;
     for (;row_ok && written<added;++written) {
-        uint32_t entries[32][2];memcpy(entries,originals[written],sizeof entries);
-        unsigned empty=0;while (empty<32 && entries[empty][0]) ++empty;
-        const float priority=1e30f;
-        memmove(entries+1,entries,empty*sizeof entries[0]);
-        entries[0][0]=id;memcpy(&entries[0][1],&priority,4);
         attempted=written+1;
-        if (!record_write_verified(lists[written],entries,sizeof entries)) break;
+        if (!record_bytes_match(lists[written],proposed[written],sizeof proposed[written]) &&
+            !assassination_table_write(lists[written],proposed[written],sizeof proposed[written])) break;
     }
     if (!row_ok || written!=added) {
         bool restored=true;
@@ -755,19 +776,25 @@ static bool assassination_install_table(void)
          * and confirm original bytes even when the API reports success. */
         for (unsigned i=0;i<attempted;++i)
             if (!record_bytes_match(lists[i],originals[i],sizeof originals[i]) &&
-                !record_write_verified(lists[i],originals[i],sizeof originals[i])) restored=false;
+                !assassination_table_write(lists[i],originals[i],sizeof originals[i])) restored=false;
         if (!record_bytes_match(destination,rows[free_row],sizeof made) &&
-            !record_write_verified(destination,rows[free_row],sizeof made)) restored=false;
+            !assassination_table_write(destination,rows[free_row],sizeof made)) restored=false;
         if (!restored) {
             assassination_publication_fault=true;
             api->log(owner,"[AS-TABLE] rollback could not be verified; custom entry disabled until session restart");
         }
         return false;
     }
+    const bool changed=!assassination_installed || memcmp(rows[free_row],made,sizeof made);
+    if (assassination_published_at!=destination) {
+        assassination_published_at=destination;
+        memcpy(assassination_original_row,rows[free_row],sizeof assassination_original_row);
+    }
+    memcpy(assassination_published_row,made,sizeof assassination_published_row);
     assassination_row=free_row;
-    if (assassination_definition_address && api->write(assassination_definition_address+0x40,&assassination_icon,8))
+    if (changed && assassination_definition_address && api->write(assassination_definition_address+0x40,&assassination_icon,8))
         api->log(owner,"[ASSASSINATION] initial preview icon write failed");
-    api->log(owner,"[ASSASSINATION] installed native hunt row=%u id=%08x N10 Illuminate operations=%u",free_row,id,added);
+    if (changed) api->log(owner,"[ASSASSINATION] installed native hunt row=%u id=%08x N10 Illuminate operations=%u",free_row,id,added);
     return true;
 }
 
@@ -776,7 +803,7 @@ static void assassination_entities(HfMod *mod,HfEvent event,void *user)
     if (!encounter_can_begin()) return;
     (void)mod;(void)event;(void)user;
     if (!assassination_records_ready) assassination_records_ready=assassination_prepare_objective();
-    if (!assassination_installed) assassination_installed=assassination_install_table();
+    assassination_installed=assassination_install_table();
     if (!assassination_installed) api->log(owner,"[ASSASSINATION] waiting for verified kill record and Illuminate layout");
 }
 

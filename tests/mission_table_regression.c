@@ -8,17 +8,28 @@ static uint8_t *image,*state;
 static void *state_cell;
 static uintptr_t reject_at;
 static unsigned fail_mode,failed,written;
+static uint64_t launch_table[10],launch_index[8][2];
 static int memory_read(uintptr_t at,void *value,size_t size)
 {if(!at)return 1;memcpy(value,(void *)at,size);return 0;}
 static int memory_write(uintptr_t at,const void *value,size_t size)
 {
     ++written;
-    if(at==reject_at && (fail_mode==4 || !failed++)) {
-        if(fail_mode==2)return 0; /* reported success, no bytes changed */
-        if(fail_mode==3 || (fail_mode==4 && !failed++))memcpy((void *)at,value,size/2);
-        return 1;
+    const bool reject=at==reject_at && (fail_mode==4 || !failed++);
+    if (reject && fail_mode==2) return 0; /* success without writing */
+    uintptr_t pages[8];size_t lengths[8];DWORD previous[8];unsigned count=0;
+    for (uintptr_t current=at;current<at+size;) {
+        MEMORY_BASIC_INFORMATION page;assert(count<8 && VirtualQuery((void *)current,&page,sizeof page));
+        const uintptr_t end=(uintptr_t)page.BaseAddress+page.RegionSize<at+size ?
+            (uintptr_t)page.BaseAddress+page.RegionSize : at+size;
+        pages[count]=current;lengths[count]=end-current;
+        assert(VirtualProtect((void *)current,lengths[count],PAGE_READWRITE,&previous[count]));
+        current=end;++count;
     }
-    memcpy((void *)at,value,size);return 0;
+    if (reject) {
+        if (fail_mode==3 || (fail_mode==4 && !failed++)) memcpy((void *)at,value,size/2);
+    } else memcpy((void *)at,value,size);
+    DWORD ignored;while(count--)assert(VirtualProtect((void *)pages[count],lengths[count],previous[count],&ignored));
+    return reject ? 1 : 0;
 }
 static void logger(HfMod *mod,const char *message,...) {(void)mod;(void)message;}
 static uintptr_t module_base(const char *name,size_t *size)
@@ -54,10 +65,15 @@ static void table_fixture(void)
         if(i==4)for(unsigned n=1;n<32;++n){put(op(i)+0x38+n*8,0x20000+n);put(op(i)+0x3c+n*8,0x3f800000);}
     }
     assassination_template_row=21;assassination_entry_row=62;assassination_map_row=145;
-    assassination_title=987;assassination_icon=UINT64_C(0x123456789);assassination_delta=UINT64_C(0xCAFE);
+    assassination_title=987;assassination_icon=UINT64_C(0x123456789);assassination_delta=0;assassination_delta_table=0;assassination_published_at=0;
     assassination_row=UINT32_MAX;assassination_installed=false;assassination_records_ready=true;assassination_publication_fault=false;
     assassination_text_original=text;assassination_spawn_original=spawn;assassination_native_spawn_original=native_spawn;
     assassination_update_original=update;assassination_stage_original=stage;assassination_definition_address=0;
+    memset(launch_index,0,sizeof launch_index);memset(launch_table,0,sizeof launch_table);
+    launch_table[0]=(uintptr_t)launch_index;launch_table[1]=8;
+    void *t=launch_table;memcpy(state+0xF12E98,&t,8);
+    assert(assassination_make_delta(0));written=0;
+
 }
 static void installation(void)
 {
@@ -74,8 +90,14 @@ static void installation(void)
     table_fixture();assassination_map_row=162;assert(!assassination_install_table() && !written);
     table_fixture();DWORD old_protection;
     assert(VirtualProtect(op(1)+0x38,256,PAGE_READONLY,&old_protection));
-    assert(!assassination_install_table() && !written);
+    assert(!writable_record(op(1)+0x38,256)); /* old installer refused this valid SDK write */
+    assert(assassination_install_table() && written);
+    MEMORY_BASIC_INFORMATION page;assert(VirtualQuery(op(1)+0x38,&page,sizeof page) && page.Protect==PAGE_READONLY);
     assert(VirtualProtect(op(1)+0x38,256,old_protection,&old_protection));
+    table_fixture();assert(VirtualProtect(row(62),0x380,PAGE_READONLY,&old_protection));
+    assert(!writable_record(row(62),0x380) && assassination_install_table());
+    assert(VirtualQuery(row(62),&page,sizeof page) && page.Protect==PAGE_READONLY);
+    assert(VirtualProtect(row(62),0x380,old_protection,&old_protection));
     table_fixture();put(row(62),0xBAD);assert(!assassination_install_table() && !written);
     table_fixture();put(row(21)+0x40,0xBAD);assert(!assassination_install_table() && !written);
     table_fixture();memcpy(rows,row(0),sizeof rows);for(unsigned i=0;i<5;++i)memcpy(lists[i],op(i)+0x38,256);
@@ -106,8 +128,73 @@ static void delta_copy(void)
     assert(fields[0]==132 && fields[1]==4 && fields[3]==116 && fields[4]==4);
     memcpy(&copied,(void *)(uintptr_t)(table[8]+fields[2]),4);memcpy(&seconds,(void *)(uintptr_t)(table[8]+fields[5]),4);
     assert(copied==patrol && seconds==1500 && old_time==1200);
-    unsigned before=written;assert(!assassination_make_delta(donor) && written==before);
+    unsigned before=written;assert(assassination_make_delta(donor) && written==before);
+    /* Same hash without a matching owned record is a conflict, never adopted. */
+    assassination_delta_table=0;assert(!assassination_make_delta(donor) && written==before);
 }
+static void delta_failures(void)
+{
+    const HfRef custom=resource_hash("codex/ring_warden/mission/assassination_1500");
+    for (unsigned field=0;field<5;++field) for (unsigned mode=1;mode<=3;++mode) {
+        table_fixture();
+        memset(launch_table,0,sizeof launch_table);memset(launch_index,0,sizeof launch_index);
+        launch_table[0]=(uintptr_t)launch_index;launch_table[1]=8;
+        /* A vacant slot can carry a nonzero unused value: restore it exactly. */
+        launch_index[custom%8][1]=1234;
+        uint64_t before[10];memcpy(before,launch_table,sizeof before);
+        reject_at=field==4 ? (uintptr_t)&launch_index[custom%8] : (uintptr_t)launch_table+16u+16u*field;
+        fail_mode=mode;failed=written=0;
+        assert(!assassination_make_delta(0));
+        assert(!memcmp(before,launch_table,sizeof before) && !launch_index[custom%8][0] && launch_index[custom%8][1]==1234);
+        assert(!assassination_publication_fault);
+        reject_at=0;assert(assassination_make_delta(0));
+        unsigned count=written;assert(assassination_make_delta(0) && count==written);
+    }
+    table_fixture();memset(launch_table+2,0,8*sizeof(uint64_t));memset(launch_index,0,sizeof launch_index);
+    reject_at=(uintptr_t)launch_table+64;fail_mode=4;failed=0;
+    assert(!assassination_make_delta(0) && assassination_publication_fault);
+    unsigned count=written;assert(!assassination_install_table() && count==written);
+    table_fixture();memset(launch_table+2,0,8*sizeof(uint64_t));memset(launch_index,0,sizeof launch_index);
+    const size_t retained=assassination_delta_retained;assassination_delta_retained=128u*1024u*1024u;
+    assert(!assassination_make_delta(0) && !written);assassination_delta_retained=retained;
+}
+static void registration_retry(void)
+{
+    table_fixture();uint8_t native[0x380];memcpy(native,row(62),sizeof native);
+    assert(assassination_install_table());assassination_installed=true;
+    unsigned count=written;assert(assassination_install_table() && count==written);
+    /* Entities reloaded their row and launch manager but not the operation
+     * lists. Repair the missing registration without prepending duplicates. */
+    memcpy(row(62),native,sizeof native);memset(launch_table+2,0,8*sizeof(uint64_t));memset(launch_index,0,sizeof launch_index);
+    assert(assassination_install_table());
+    for (unsigned i=0;i<2;++i) {
+        unsigned copies=0;for (unsigned n=0;n<32;++n)copies+=get(op(i)+0x38+8*n)==assassination_entry_id;
+        assert(copies==1 && get(op(i)+0x40)==0x10000+i);
+    }
+    count=written;row(62)[0x350]^=1;assert(!assassination_install_table() && count==written);
+    table_fixture();assert(assassination_install_table());assassination_installed=true;
+    /* A full list already containing the mission is also idempotent. */
+    put(op(4)+0x38+16,assassination_entry_id);uint8_t full[256];memcpy(full,op(4)+0x38,256);
+    assert(assassination_install_table() && !memcmp(full,op(4)+0x38,256));
+    /* Readonly delta descriptors/index use the same protection-aware SDK.
+     * Separate pages avoid changing protections of the fixture's globals. */
+    table_fixture();
+    uint64_t *protected_table=VirtualAlloc(NULL,8192,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
+    assert(protected_table);uint64_t *protected_index=protected_table+512;
+    protected_table[0]=(uintptr_t)protected_index;protected_table[1]=8;
+    void *t=protected_table;memcpy(state+0xF12E98,&t,8);DWORD old;
+    assert(VirtualProtect(protected_table,8192,PAGE_READONLY,&old));
+    assert(assassination_make_delta(0));MEMORY_BASIC_INFORMATION page;
+    assert(VirtualQuery(protected_table,&page,sizeof page) && page.Protect==PAGE_READONLY);
+    assert(VirtualQuery(protected_index,&page,sizeof page) && page.Protect==PAGE_READONLY);
+    VirtualFree(protected_table,0,MEM_RELEASE);
+    table_fixture();
+    assert(VirtualProtect(op(1)+0x38,256,PAGE_GUARD|PAGE_READWRITE,&old));
+    assert(!assassination_native_table_span((uintptr_t)op(1)+0x38,256));
+    assert(VirtualProtect(op(1)+0x38,256,old,&old));
+    assert(!assassination_native_table_span((uintptr_t)image+0x2000,256));
+}
+
 static uint8_t availability(const uint8_t *r,uint32_t a,uint32_t b,uint32_t c,uint8_t d)
 {(void)r;(void)a;(void)b;(void)c;(void)d;return 0;}
 static uint8_t eligibility(void *ctx,uint32_t a,uint32_t b,uint32_t c,const uint8_t *r,uint32_t faction,uint32_t level,uint8_t kind,void *map)
@@ -140,7 +227,7 @@ int main(void)
 {
     HfApi mock={.size=sizeof mock,.version=20,.read=memory_read,.write=memory_write,.module_base=module_base,.global=global,.resource_hash=resource_hash,.log=logger};
     const HfApi *ptr=&mock;api=&mock;owner=(HfMod *)&ptr;
-    image=calloc(1,0x4000000);state=calloc(1,0xF13000);state_cell=state;assert(image && state);
-    installation();delta_copy();ui();free(image);free(state);
-    puts("PASS: production mission installer failure/partial/silent-write rollback; donor/faction/N10/full-list isolation; repeat installation; inherited private 1500s delta retains patrol and other components; locate/eliminate/summary UI scope and preview ownership");return 0;
+    image=VirtualAlloc(NULL,0x4000000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);state=calloc(1,0xF13000);state_cell=state;assert(image && state);
+    installation();delta_copy();delta_failures();registration_retry();ui();VirtualFree(image,0,MEM_RELEASE);free(state);
+    puts("PASS: production native mission readonly SDK writes/protection restore; row/list and delta descriptor/index failure/partial/silent-write rollback; retry budget; reload/idempotence/conflict guards; donor/faction/N10/full-list isolation; repeat installation; inherited private 1500s delta retains patrol and other components; locate/eliminate/summary UI scope and preview ownership");return 0;
 }
