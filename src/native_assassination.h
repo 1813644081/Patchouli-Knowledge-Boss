@@ -830,6 +830,7 @@ static void assassination_tick(ULONGLONG now)
 
 }
 
+static bool assassination_native_spawn_requested;
 static void assassination_ready(void)
 {
     size_t size;const uintptr_t game=api->module_base("game.dll",&size);
@@ -837,7 +838,7 @@ static void assassination_ready(void)
     if (api->code_matches(game+0x5D24D0u,"48 89 5C 24 08 57 48 83 EC 20 8B 42 08 41 0F B6 D9"))
         assassination_add_target=(AssassinationAddTarget)(game+0x5D24D0u);
 #define AS_HOOK(rva,pin,name,original) \
-    if (api->code_matches(game+(rva),(pin))) tracked_hook(owner,game+(rva),(void *)(name),(void **)&(original))
+    if (!(original) && api->code_matches(game+(rva),(pin))) tracked_hook(owner,game+(rva),(void *)(name),(void **)&(original))
     AS_HOOK(0xFD9710u,"4C 8B DC 49 89 5B 10 49 89 73 20 57 48 81 EC A0 00 00 00",assassination_spawn,assassination_spawn_original);
     AS_HOOK(0x472F60u,"4C 8B DC 55 57 49 8D AB D8 FE FF FF 48 81 EC 18 02 00 00",assassination_update,assassination_update_original);
     AS_HOOK(0x48EE50u,"40 55 53 57 48 8D AC 24 30 FF FF FF 48 81 EC D0 01 00 00",assassination_stage,assassination_stage_original);
@@ -852,13 +853,13 @@ static void assassination_ready(void)
     assassination_text_original=hf_fn_EngineText(owner);
     if (!assassination_text_original && api->code_matches(game+0x17802E0u,"40 53 48 83 EC 20 48 8B 05 1B 60 BA 01 8B D9"))
         assassination_text_original=(HfFn_EngineText)(game+0x17802E0u);
-    hf_hook_SpawnEntity(owner,assassination_native_spawn,&assassination_native_spawn_original,0);
+    if(!assassination_native_spawn_requested)assassination_native_spawn_requested=!hf_hook_SpawnEntity(owner,assassination_native_spawn,&assassination_native_spawn_original,0);
     mission_image_slot=hf_fn_SetElementResourceSlot(owner);
     mission_image_uv=hf_fn_UpdateImageUv(owner);
     /* These API entries are call-only. Verify their published build-specific
      * entry bytes before installing the direct engine hooks. */
 #define AS_IMAGE_HOOK(rva,pin,fn,original) \
-    if (api->code_matches(game+(rva),(pin))) tracked_hook(owner,game+(rva),(void *)(fn),(void **)&(original))
+    if (!(original) && api->code_matches(game+(rva),(pin))) tracked_hook(owner,game+(rva),(void *)(fn),(void **)&(original))
     if (mission_image_slot && mission_image_uv) {
         AS_IMAGE_HOOK(0x144F800u,"48 89 5C 24 08 57 48 83 EC 20 41 0F B6 F8 48 8B D9",assassination_sprite,mission_sprite_original);
         AS_IMAGE_HOOK(0x1450160u,"48 89 5C 24 10 57 48 83 EC 30 8B 01 48 8B DA",assassination_image,mission_image_original);

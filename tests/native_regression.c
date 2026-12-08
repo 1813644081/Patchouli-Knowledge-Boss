@@ -251,7 +251,7 @@ static void test_motion_navigation(HfApi *mock)
     uint8_t *pool=calloc(1,PROJECTILE_TYPE+PROJECTILE_SLOTS*4);assert(pool);
     fixture_projectile_ptr=pool;pool[offsetof(HfProjectileSystem,running)]=1;
     fixture_mode.mission=fixture_mission;memcpy(fixture_mission+0x14,&(uint32_t){1},4);
-    mock->is_authority=fixture_authority;initialization_committed=true;combat_authority_lost=false;
+    mock->is_authority=fixture_authority;initialization_committed=true;runtime_core_ready=true;combat_authority_lost=false;
     boss.entity=42;boss.network=22;boss.move_sequence=0;combat_epoch=19;
     motion_probe_ready=true;motion_probe_bolt=7007;motion_probe_blast=7011;terrain_probe_blast=7012;
     bolt_pool_verified=true;fire_projectile=fixture_navigation_fire;
@@ -412,7 +412,7 @@ int main(void)
     assert(removed_rows==1); /* idempotent */
     /* Physical props have exactly one motion commit, with a root/world pose.
      * A linked parent or reused network identity must leave it untouched. */
-    initialization_committed=true;
+    initialization_committed=true;runtime_core_ready=true;
     native_prop_resources[PROP_BOOK]=0xB00;
     prop->entity=42;prop->kind=PROP_BOOK;prop->network=77;prop->goal[0]=7;prop->goal[1]=8;prop->goal[2]=9;
     const uint32_t prop_id=42,prop_net=77;const HfRef prop_type=0xB00;
@@ -491,7 +491,7 @@ int main(void)
     share_finale(1);assert(captured_finale.host_tick==1000);
     last_spell=(LastSpell){0};last_finale_shared_stage=0;mock.share_set=fixture_share;
     fixture_mode.mission=fixture_mission;fixture_user.host_peer=1234;
-    initialization_committed=true;
+    initialization_committed=true;runtime_core_ready=true;
     boss.entity=42;boss.network=22;combat_epoch=19;
     ShotPacket packet={.magic=COMBAT_WIRE_MAGIC,.version=COMBAT_WIRE_VERSION,.kind=WIRE_SHOTS,
         .network=22,.epoch=19,.sequence=1,.count=1,

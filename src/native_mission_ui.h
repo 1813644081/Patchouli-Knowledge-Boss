@@ -4,6 +4,7 @@ static HfFn_SelectObjectives mission_select_original;
 static HfFn_TelemetrySelectedMission mission_selected_original;
 static HfFn_LaunchMission mission_launch_original;
 static HfFn_UpdateMissionCardDuration mission_card_original;
+static bool mission_card_hook_requested;
 static _Thread_local unsigned mission_ui_scope;
 
 static uint32_t mission_select(uint8_t *inputs,uint32_t *ids,uint32_t *classes)
@@ -57,9 +58,10 @@ static bool install_native_mission_ui(HfMod *mod)
 {
     /* SDK exposes these three as call-only. Retain the r79 build-specific
      * adapters only when the decoded current build matches each entry pin. */
-    const bool select=reviewed_hook(0x1756730u,"4C 8B DC 55 53 57 49 8D AB A8 F1 FF FF 48 81 EC 40 0F 00 00",(void *)mission_select,(void **)&mission_select_original);
-    const bool table=reviewed_hook(0x148F2A0u,"40 55 57 41 55 41 57 48 8D AC 24 78 FD FF FF 48 81 EC 88 03 00 00",(void *)mission_selected,(void **)&mission_selected_original);
-    const bool launch=reviewed_hook(0xAD0010u,"40 55 41 54 41 55 48 8D AC 24 10 ED FF FF B8 F0 13 00 00",(void *)mission_launch,(void **)&mission_launch_original);
-    const bool card=HF_HOOK(mod,UpdateMissionCardDuration,mission_card,&mission_card_original)==0;
+    const bool select=mission_select_original || reviewed_hook(0x1756730u,"4C 8B DC 55 53 57 49 8D AB A8 F1 FF FF 48 81 EC 40 0F 00 00",(void *)mission_select,(void **)&mission_select_original);
+    const bool table=mission_selected_original || reviewed_hook(0x148F2A0u,"40 55 57 41 55 41 57 48 8D AC 24 78 FD FF FF 48 81 EC 88 03 00 00",(void *)mission_selected,(void **)&mission_selected_original);
+    const bool launch=mission_launch_original || reviewed_hook(0xAD0010u,"40 55 41 54 41 55 48 8D AC 24 10 ED FF FF B8 F0 13 00 00",(void *)mission_launch,(void **)&mission_launch_original);
+    if(!mission_card_hook_requested)mission_card_hook_requested=HF_HOOK(mod,UpdateMissionCardDuration,mission_card,&mission_card_original)==0;
+    const bool card=mission_card_hook_requested;
     return select && table && launch && card && mission_select_original && mission_selected_original && mission_launch_original && mission_card_original;
 }

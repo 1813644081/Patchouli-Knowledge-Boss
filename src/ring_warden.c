@@ -278,6 +278,11 @@ typedef struct {
 static const HfApi *api;
 static HfMod *owner;
 static bool initialization_committed,runtime_core_ready,runtime_records_ready,runtime_projectiles_ready;
+static bool runtime_game_seen,runtime_entities_seen,runtime_projectiles_seen,runtime_adapters_started;
+static bool runtime_optional_checked,runtime_startup_reported;
+static ULONGLONG runtime_retry_at,runtime_wait_log_at;
+static void poll_runtime_startup(ULONGLONG now);
+static void verify_core_projectiles(HfMod *,HfEvent,void *);
 static bool encounter_can_begin(void)
 {return initialization_committed && runtime_core_ready && runtime_records_ready && runtime_projectiles_ready;}
 static HfRef boss_resource;
@@ -710,14 +715,14 @@ static bool can_spawn_boss(int level, ULONGLONG now)
 static void *pick_patrol(void *director, uint32_t rdx, void *r8, uint32_t r9)
 {
     void *chosen = original_pick_patrol(director, rdx, r8, r9);
-    if (chosen && is_boss_patrol(chosen)) return find_patrols(director).ordinary_entry;
+    if (initialization_committed && runtime_core_ready && chosen && is_boss_patrol(chosen)) return find_patrols(director).ordinary_entry;
     return chosen;
 }
 
 static void *spawn_squad(void *director, void *composition, const float *position, uint32_t r9, uint32_t flags,
                          uint64_t s6, uint64_t s7, uint64_t s8, float s9, uint32_t s10)
 {
-    if (is_boss_patrol(composition)) return NULL;
+    if (initialization_committed && runtime_core_ready && is_boss_patrol(composition)) return NULL;
     return original_spawn_squad(director, composition, position, r9, flags, s6, s7, s8, s9, s10);
 }
 
@@ -975,7 +980,7 @@ static bool host_simulates_boss(void)
 
 static void remove_entity_unless_boss(void *world, uint32_t entity)
 {
-    if (!initialization_committed) {remove_entity(world,entity);return;}
+    if (!initialization_committed || !runtime_core_ready) {remove_entity(world,entity);return;}
     if (entity && entity==(uint32_t)familiar_entity && !familiar_defeated) {
         observe_familiar_health();familiar_life.removed=true;
         api->log(owner,"[KOAKUMA-REMOVE] entity=%08x network=%u unit=%08x hp=%d/%d life=%u confirmed=%u authority=%d",
@@ -1649,7 +1654,7 @@ static void move_object(void *motion, uint32_t index, float dt, uint64_t r9, uin
 #if PATCHOULI_DIAGNOSTICS
     audit_motion_end(&trace,motion,index);
 #endif
-    if (!initialization_committed) return;
+    if (!initialization_committed || !runtime_core_ready) return;
     if (!motion || dt <= 0.0f || dt > 0.12f) return;
     HfMotionManager *manager = motion;
     if (manager->count>65536 || index>=manager->count || !manager->positions || !manager->sources || !manager->records) return;
@@ -2011,7 +2016,7 @@ static void sync_flight_height(ULONGLONG now)
 static void assassination_force_complete(void);
 static void unit_update(void *world, void *object)
 {
-    if (!initialization_committed) {original_update_unit(world,object);return;}
+    if (!initialization_committed || !runtime_core_ready) {original_update_unit(world,object);return;}
     uint32_t unit=0;
     const bool have_unit=read_value(object,8,&unit,sizeof unit);
     if (!original_world_animations) {
@@ -2064,7 +2069,7 @@ static void probe_pose(uint32_t unit, ULONGLONG now)
 static void world_link(void *world, void *child, int32_t child_node, void *parent, uint16_t parent_node)
 {
     original_world_link(world, child, child_node, parent, parent_node);
-    if (!initialization_committed) return;
+    if (!initialization_committed || !runtime_core_ready) return;
     if (!set_visibility || !unit_resource_name) return;
     uint32_t child_handle = 0, parent_handle = 0;
     if (read_value(child, 8, &child_handle, sizeof child_handle) && child_handle &&
@@ -2371,7 +2376,7 @@ static void apply_damage(void *health, uint32_t target, uint32_t kind, uint32_t 
                          uint32_t s16, uint32_t s17, uint32_t s18, uint8_t s19)
 {
     __attribute__((cleanup(audit_damage_end))) DamageAudit audit=audit_damage_begin(target,kind,dealer,attacker,amount);
-    if (!initialization_committed) {
+    if (!initialization_committed || !runtime_core_ready) {
         original_apply_damage(health,target,kind,element,dealer,attacker,creditor,amount,s9,s10,position,s12,s13,s14,s15,s16,s17,s18,s19);
         return;
     }
@@ -2428,7 +2433,7 @@ static uint64_t request_explosion(void *queue, const float *position, uint32_t t
                                   uint64_t s9, uint64_t s10, uint64_t s11, uint64_t s12, uint64_t s13,
                                   uint64_t s14, uint64_t s15)
 {
-    if (!initialization_committed)
+    if (!initialization_committed || !runtime_core_ready)
         return original_request_explosion(queue,position,type,source,attacker,creditor,s7,s8,s9,s10,s11,s12,s13,s14,s15);
     if (consume_collision_query(type,position)) return 0;
     if (meteor_probe_blast && type==meteor_probe_blast) {
@@ -2454,7 +2459,7 @@ static void trace_native_hit(uint64_t context, void *hit, uint32_t kind, uint32_
 {
     native_hit_target=native_hit_node=0;
     native_hit_original(context, hit, kind, arg, s5, source, s7);
-    if (kind==0) {
+    if (initialization_committed && runtime_core_ready && kind==0) {
         read_value(hit,0x20,&native_hit_target,sizeof native_hit_target);
         read_value(source,0x1C,&native_hit_node,sizeof native_hit_node);
     }
@@ -2463,7 +2468,7 @@ static void trace_native_hit(uint64_t context, void *hit, uint32_t kind, uint32_
 static uint64_t start_ability(void *manager, uint32_t entity, uint32_t ability, uint32_t mode,
                               float speed, uint64_t s6, uint64_t s7)
 {
-    if (!initialization_committed) return original_start_ability(manager,entity,ability,mode,speed,s6,s7);
+    if (!initialization_committed || !runtime_core_ready) return original_start_ability(manager,entity,ability,mode,speed,s6,s7);
     /* This range contains the Elevated Overseer casts seen in the 0.2.0 session. */
     if (ability >= 1733u && ability <= 1751u && (entity == boss.entity || matches_boss(entity))) {
         api->log(owner, "Boss donor ability %u suppressed, mode %u", ability, mode);
@@ -2476,7 +2481,7 @@ static void realize_pellet(void *manager, uint32_t index, uint32_t type, const u
                            uint32_t shooter, float s6, uint32_t s7, uint8_t s8, float s9, float s10,
                            float s11, uint8_t s12)
 {
-    if (!initialization_committed) {
+    if (!initialization_committed || !runtime_core_ready) {
         original_pellet(manager,index,type,transform,shooter,s6,s7,s8,s9,s10,s11,s12);return;
     }
     if (shooter == INVALID_ENTITY || (shooter != boss.entity && (type != NATIVE_BOLT || !matches_boss(shooter)))) {
@@ -4367,7 +4372,7 @@ static void prepare_impact_rounds(void)
         HfProjectileSettings round;
         HfDamageInfo damage;
         HfExplosionSettings blast;
-        if (!read_value((void *)row, 0, &round, sizeof round) || round.type != impact_bolts[i] || round.damage!=impact_damages[i] ||
+        if (!read_value((void *)row, 0, &round, sizeof round) || round.type != impact_bolts[i] || round.damage!=spell_damage[i ? FIRE : MOON] ||
             !read_value((void *)damage_row, 0, &damage, sizeof damage) || damage.id != impact_damages[i] ||
             !read_value((void *)api->explosion_row(impact_blasts[i]), 0, &blast, sizeof blast) ||
             blast.damage != damage.id || round.impact_explosion != impact_blasts[i]) return;
@@ -4397,6 +4402,7 @@ static void prepare_impact_rounds(void)
 
 static void tick(HfMod *mod, float dt, void *user)
 {
+    poll_runtime_startup(GetTickCount64());
     if (!initialization_committed || !runtime_core_ready) return;
     __attribute__((cleanup(metric_finish))) MetricTimer timer=metric_begin(dt);
     (void)mod;
@@ -4628,11 +4634,9 @@ static bool verify_projectile_pool(void)
            api->code_matches(game + 0x13AB250u, "F6 84 73 3C 20 00 00 02");
 }
 
-static void ready(HfMod *mod, HfEvent event, void *user)
+static bool finish_runtime_bindings(HfMod *mod)
 {
-    if (!initialization_committed) {rollback_core_hooks();return;}
-    (void)event;
-    (void)user;
+    if (!initialization_committed) return false;
     describe_entity = hf_fn_EntityDescriptor(mod);
     vehicle_settings = hf_fn_VehicleSettings(mod);
     native_fire_projectile = hf_fn_FireProjectile(mod);
@@ -4642,10 +4646,9 @@ static void ready(HfMod *mod, HfEvent event, void *user)
     queue_damage = hf_fn_QueueDamage(mod);
     queue_status = hf_fn_QueueStatusRequest(mod);
     actor_by_name = hf_fn_UnitActorByName(mod);
-    unit_has_node=hf_fn_UnitHasNode(mod);
-    unit_node=hf_fn_UnitNode(mod);
+    if (!runtime_optional_checked) {unit_has_node=hf_fn_UnitHasNode(mod);unit_node=hf_fn_UnitNode(mod);}
     zone_of_node = hf_fn_HealthZoneOfNode(mod);
-    circle_world_pose=hf_fn_UnitWorldPose(mod);
+    if (!runtime_optional_checked) circle_world_pose=hf_fn_UnitWorldPose(mod);
     render_set_property=(NativeRenderSet)reviewed_engine_entry(0x2dd5e0,
         "40 53 55 41 55 41 57 48 83 EC 58 48 8B 81 E8 00 00 00 4C 8B F9 44 8B EA 49 8B E9");
     shield_record = hf_fn_ShieldRecord(mod);
@@ -4654,7 +4657,7 @@ static void ready(HfMod *mod, HfEvent event, void *user)
     unit_from_handle = hf_fn_UnitFromHandle(mod);
     node_position = hf_fn_UnitNodeWorldPosition(mod);
     set_velocity = hf_fn_SetVelocity(mod);
-    node_count = hf_fn_UnitNumSceneGraphItems(mod);
+    if (!runtime_optional_checked) node_count = hf_fn_UnitNumSceneGraphItems(mod);
     if (!node_count) node_count = (HfFn_UnitNumSceneGraphItems)reviewed_engine_entry(
         0x2047B0, "48 83 EC 28 E8 07 91 E9 FF 48 8B C8 48 8B 10 FF 92 E8 00 00 00 8B 40 10 48 83 C4 28 C3");
     set_local_rotation = hf_fn_UnitSetLocalRotation(mod);
@@ -4663,33 +4666,55 @@ static void ready(HfMod *mod, HfEvent event, void *user)
     if (!teleport_root) teleport_root = (HfFn_UnitTeleportLocalPosition)reviewed_engine_entry(0x1FD3F0u,
         "48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 41 56 48 81 EC 90 00 00 00 49 8B F8 48 63 F2 E8 AD 04 EA FF");
     set_local_scale = hf_fn_UnitSetLocalScale(mod);
-    get_local_pose = hf_fn_UnitLocalPose(mod);
+    if (!runtime_optional_checked) get_local_pose = hf_fn_UnitLocalPose(mod);
+    runtime_optional_checked=true;
     if (!get_local_pose) get_local_pose = (HfFn_UnitLocalPose)sdk_engine_entry(0x1FC520u);
-    unit_resource_name = (HfFn_UnitResourceName)reviewed_engine_entry(
+    if(!unit_resource_name)unit_resource_name=hf_fn_UnitResourceName(mod);
+    if(!unit_resource_name)unit_resource_name = (HfFn_UnitResourceName)reviewed_engine_entry(
         0x1FC120, "48 83 EC 28 E8 97 17 EA FF 48 8B 40 30 48 8B 00 48 83 C4 28 C3");
     /* The same two engine calls used by HellForge 0.5.0's corpse-freeze implementation. */
     unit_physics_handles = (int (*)(uint32_t,uint32_t,uint8_t *))reviewed_engine_entry(
         0x7E1C20u, "48 89 5C 24 20 55 48 83 EC 20 8B C1 4D 8B D0 25 FF FF 3F 00 8B EA 4C 8D 0C 40");
     set_ragdoll_level = (void (*)(const uint32_t *,uint32_t,int))reviewed_engine_entry(
         0x7A3D00u, "85 D2 0F 84 E0 00 00 00 53 55 56 41 56 48 83 EC 28 48 89 7C 24 50 33 DB");
-    set_visibility = (HfFn_UnitSetUnitVisibility)reviewed_engine_entry(
+    if(!set_visibility)set_visibility=hf_fn_UnitSetUnitVisibility(mod);
+    if(!set_visibility)set_visibility = (HfFn_UnitSetUnitVisibility)reviewed_engine_entry(
         0x205680, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 41 0F B6 F0 8B FA 8B D9 E8 24 82 E9 FF 4C 8B 50 18");
     can_get_resource = hf_fn_CanGetResource(mod);
     request_entity_spawn = hf_fn_RequestEntitySpawn(mod);
     spawn_world_unit = hf_fn_WorldSpawnUnit(mod);
     destroy_world_unit = hf_fn_WorldDestroyUnit(mod);
     queue_world_unit_destroy = hf_fn_WorldQueueUnitsDestroy(mod);
-    runtime_core_ready=describe_entity && native_fire_projectile && bolt_pool_verified && queue_status && shield_record &&
-        original_request_explosion && remove_entity && original_world_link && set_visibility &&
-        original_apply_damage && original_update_unit &&
-        original_move_object && native_hit_original && request_entity_spawn && unit_from_handle && node_position &&
-        node_count && set_velocity && set_local_position && set_local_rotation && set_local_scale &&
-        actor_by_name && enable_unit_actors && unit_physics_handles && zone_of_node && unit_resource_name &&
-        boss_hud_screen && can_get_resource && spawn_world_unit && (destroy_world_unit || queue_world_unit_destroy);
-    if (!runtime_core_ready) {
-        api->log(owner,"[INIT] required runtime capability missing; encounter disabled");
-        rollback_core_hooks();return;
-    }
+    bool available=true;const ULONGLONG now=GetTickCount64();
+    const bool report=now>=runtime_wait_log_at;
+#define REQUIRED_CAP(value) do {if (!(value)) {available=false;if(report)api->log(owner,"[INIT-WAIT] missing capability: %s",#value);}}while(0)
+    REQUIRED_CAP(describe_entity);
+    REQUIRED_CAP(native_fire_projectile);
+    REQUIRED_CAP(bolt_pool_verified);
+    REQUIRED_CAP(queue_status);
+    REQUIRED_CAP(shield_record);
+    REQUIRED_CAP(set_visibility);
+    REQUIRED_CAP(request_entity_spawn);
+    REQUIRED_CAP(unit_from_handle);
+    REQUIRED_CAP(node_position);
+    REQUIRED_CAP(node_count);
+    REQUIRED_CAP(set_velocity);
+    REQUIRED_CAP(set_local_position);
+    REQUIRED_CAP(set_local_rotation);
+    REQUIRED_CAP(set_local_scale);
+    REQUIRED_CAP(actor_by_name);
+    REQUIRED_CAP(enable_unit_actors);
+    REQUIRED_CAP(unit_physics_handles);
+    REQUIRED_CAP(zone_of_node);
+    REQUIRED_CAP(unit_resource_name);
+    REQUIRED_CAP(boss_hud_screen);
+    REQUIRED_CAP(can_get_resource);
+    REQUIRED_CAP(spawn_world_unit);
+    REQUIRED_CAP((destroy_world_unit || queue_world_unit_destroy));
+#undef REQUIRED_CAP
+    if(!available){if(report)runtime_wait_log_at=now+5000u;return false;}
+    if (!runtime_adapters_started) {
+        runtime_adapters_started=true;
     size_t game_size = 0;
     const uintptr_t game = api->module_base("game.dll", &game_size);
     const uintptr_t despawn = game + 0xA2C220u;
@@ -4711,16 +4736,67 @@ static void ready(HfMod *mod, HfEvent event, void *user)
              unit_from_handle && node_position ? "ready" : "missing", set_velocity ? "ready" : "missing",
              set_local_rotation ? "ready" : "missing",
              set_visibility && unit_resource_name ? "ready" : "missing");
+    }
 #if PATCHOULI_NATIVE_MISSION
     assassination_ready();
-    if (!install_native_mission_ui(mod) || !assassination_add_target || !assassination_update_original || !assassination_stage_original) {
-        runtime_core_ready=false;rollback_core_hooks();
-        api->log(owner,"[INIT] required native mission adapters unavailable; encounter disabled");return;
+    if (!install_native_mission_ui(mod) || !assassination_add_target || !assassination_update_original || !assassination_stage_original || !assassination_native_spawn_original) {
+        if(now>=runtime_wait_log_at){runtime_wait_log_at=now+5000u;api->log(owner,"[INIT-WAIT] native mission adapters or queued card/spawn hooks pending");}
+        return false;
     }
 #if PATCHOULI_DIAGNOSTICS
     install_mission_probe(mod);
 #endif
 #endif
+    runtime_core_ready=true;
+    api->log(mod,"[INIT] native runtime bindings and deferred hooks ready");
+    return true;
+}
+
+static void ready(HfMod *mod,HfEvent event,void *user)
+{
+    (void)mod;(void)event;(void)user;
+    if(!initialization_committed)return;
+    runtime_game_seen=true;runtime_retry_at=0;
+    api->log(owner,"[INIT-WAIT] game code event received; waiting for deferred hook originals");
+}
+static void entities_ready(HfMod *mod,HfEvent event,void *user)
+{
+    if(!initialization_committed)return;
+    runtime_entities_seen=true;runtime_projectiles_ready=false;runtime_startup_reported=false;runtime_retry_at=0;
+    prepare_combat_records(mod,event,user);
+}
+static void projectiles_ready(HfMod *mod,HfEvent event,void *user)
+{
+    (void)mod;(void)event;(void)user;if(!initialization_committed)return;
+    runtime_projectiles_seen=true;runtime_projectiles_ready=false;runtime_startup_reported=false;runtime_retry_at=0;
+    terrain_probe_ready=motion_probe_ready=meteor_probe_ready=laser_configured=impact_rounds_ready=false;
+}
+static bool runtime_named_hooks_ready(ULONGLONG now)
+{
+    bool done=true;const bool report=now>=runtime_wait_log_at;
+#define WAIT_HOOK(value) do {if(!(value)){done=false;if(report)api->log(owner,"[INIT-WAIT] deferred hook: %s",#value);}}while(0)
+    WAIT_HOOK(original_pick_patrol);WAIT_HOOK(original_spawn_squad);WAIT_HOOK(remove_entity);WAIT_HOOK(original_pellet);
+    WAIT_HOOK(original_apply_damage);WAIT_HOOK(original_request_explosion);WAIT_HOOK(original_start_ability);
+    WAIT_HOOK(original_move_object);WAIT_HOOK(original_update_unit);WAIT_HOOK(original_world_link);WAIT_HOOK(native_hit_original);
+#undef WAIT_HOOK
+    if(!done && report)runtime_wait_log_at=now+5000u;
+    return done;
+}
+static void poll_runtime_startup(ULONGLONG now)
+{
+    if(!initialization_committed || !runtime_game_seen || now<runtime_retry_at || encounter_can_begin())return;
+    runtime_retry_at=now+500u;
+    if(!runtime_core_ready && (!runtime_named_hooks_ready(now) || !finish_runtime_bindings(owner)))return;
+    if(runtime_entities_seen && !runtime_records_ready)prepare_combat_records(owner,HF_EVENT_ENTITIES_READY,NULL);
+    if(runtime_projectiles_seen && runtime_records_ready && !runtime_projectiles_ready)
+        verify_core_projectiles(owner,HF_EVENT_PROJECTILES_READY,NULL);
+    if(encounter_can_begin()){
+        runtime_startup_reported=true;
+        api->log(owner,"[INIT] all startup gates ready; Boss generation enabled");
+    }else if(now>=runtime_wait_log_at){
+        runtime_wait_log_at=now+5000u;
+        api->log(owner,"[INIT-WAIT] tables: entities_event=%u records=%u projectiles_event=%u projectiles=%u",runtime_entities_seen,runtime_records_ready,runtime_projectiles_seen,runtime_projectiles_ready);
+    }
 }
 
 static bool register_attack_content(const HfApi *hf, HfMod *mod)
@@ -4807,7 +4883,6 @@ static void verify_core_projectiles(HfMod *mod,HfEvent event,void *user)
     (void)event;(void)user;
     if (!initialization_committed) return;
     runtime_projectiles_ready=false;
-    terrain_probe_ready=motion_probe_ready=meteor_probe_ready=laser_configured=impact_rounds_ready=false;
     const uint32_t rounds[]={hand_bolt,spell_bolts[0],spell_bolts[1],spell_bolts[2],spell_bolts[3],spell_bolts[4],spell_bolts[5],
         laser_bolt,impact_bolts[0],impact_bolts[1],meteor_probe_bolt,terrain_probe_bolt,motion_probe_bolt};
     for (unsigned i=0;i<sizeof rounds/sizeof rounds[0];++i) {
@@ -4822,7 +4897,7 @@ static void verify_core_projectiles(HfMod *mod,HfEvent event,void *user)
     }
     configure_laser();prepare_impact_rounds();
     if (!laser_configured || !impact_rounds_ready) {
-        api->log(mod,"[INIT] required laser/impact settings failed writeback verification");return;
+        if(GetTickCount64()>=runtime_wait_log_at){runtime_wait_log_at=GetTickCount64()+5000u;api->log(mod,"[INIT-WAIT] projectile finalization pending: laser=%u impacts=%u (resource package may be loading)",laser_configured,impact_rounds_ready);}return;
     }
     runtime_projectiles_ready=true;
     api->log(mod,"[INIT] required private projectile/damage/query/laser/impact settings verified");
@@ -4850,6 +4925,8 @@ HF_MOD_EXPORT int hellforge_mod_init(const HfApi *hf, HfMod *mod)
     owner = mod;
     hf->log(mod,"[BUILD] Patchouli %s diagnostics=%u wire=%u SDK20 Build25480438",PATCHOULI_BUILD_VERSION,PATCHOULI_DIAGNOSTICS,COMBAT_WIRE_VERSION);
     initialization_committed=runtime_core_ready=runtime_records_ready=runtime_projectiles_ready=false;
+    runtime_game_seen=runtime_entities_seen=runtime_projectiles_seen=runtime_adapters_started=runtime_optional_checked=runtime_startup_reported=false;
+    runtime_retry_at=runtime_wait_log_at=0;
     /* SDK callbacks are deferred until init returns. This callback also removes
      * any deferred named hooks if a later setup step fails. */
     if (hf_on_game_loaded(mod,ready,NULL)) goto init_failed;
@@ -4916,7 +4993,7 @@ HF_MOD_EXPORT int hellforge_mod_init(const HfApi *hf, HfMod *mod)
     if (!familiar_resource) { hf->log(mod,"Required Koakuma registration failed"); goto init_failed; }
     phase_shield_resource = hf->register_entity(mod,&phase_shield_definition);
     if (!phase_shield_resource) { hf->log(mod,"Required shield registration failed"); goto init_failed; }
-    if (hf_on_entities_ready(mod, prepare_combat_records, NULL)) goto init_failed;
+    if (hf_on_entities_ready(mod, entities_ready, NULL)) goto init_failed;
     if (!register_attack_content(hf, mod) || !register_finale_blast(hf, mod)) goto init_failed;
     if (!register_impact_rounds(hf, mod)) goto init_failed;
     if (!register_meteor_probe(hf,mod) || !register_terrain_query(hf,mod) || !register_motion_query(hf,mod)) goto init_failed;
@@ -4955,7 +5032,7 @@ HF_MOD_EXPORT int hellforge_mod_init(const HfApi *hf, HfMod *mod)
     subscribe_mission_probe(mod);
 #endif
     if (hf_hook_InitHitInfo(mod, trace_native_hit, &native_hit_original, 0)) goto init_failed;
-    if (hf_on_projectiles_ready(mod,verify_core_projectiles,NULL)) goto init_failed;
+    if (hf_on_projectiles_ready(mod,projectiles_ready,NULL)) goto init_failed;
     initialization_committed=true;
     hf->log(mod, "Registered boss %016llx, group %08x, Illuminate monolith N%d-N%d, mission cap 1",
             (unsigned long long)boss_resource, group_key, BOSS_MIN_LEVEL, BOSS_MAX_LEVEL);

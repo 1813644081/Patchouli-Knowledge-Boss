@@ -64,7 +64,7 @@ int main(void)
 {
     HfApi mock={.read=fixture_read,.log=fixture_log,.game_state=fixture_state,.entity_of_network=fixture_resolve,
         .is_authority=fixture_authority,.global=fixture_global,.rpc_listen=fixture_listener};
-    const HfApi *pointer=&mock;owner=(HfMod *)&pointer;api=&mock;initialization_committed=true;
+    const HfApi *pointer=&mock;owner=(HfMod *)&pointer;api=&mock;initialization_committed=true;runtime_core_ready=true;
     describe_entity=fixture_descriptor;boss_resource=0xB00;
     memcpy(descriptor,&boss_resource,8);memcpy(descriptor+8,&(uint32_t){42},4);memcpy(descriptor+16,&(uint32_t){77},4);
     int32_t values[4]={77,300,4,100};HfRpcArg args[4];

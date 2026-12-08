@@ -2,8 +2,8 @@
   "format": 1,
   "id": "codex.illuminate-ring-warden",
   "name": "帕秋莉·诺蕾姬 / Patchouli Knowledge",
-  "version": "0.8.11-rc.17",
-  "description": "帕秋莉 Boss 独立候选 rc.17：两件装备已完整迁至额外装备独立模组，清除装备及图标耦合；保留 rc.15 Boss 战斗、任务、天空、音频与避障行为。",
+  "version": "0.8.11-rc.18",
+  "description": "帕秋莉 Boss rc.18：修复启动时挂钩异步安装顺序、冲击弹直击/爆炸伤害校验及资源加载重试；保持额外装备独立。",
   "gameplay": true,
   "code": {
     "dll": "ring_warden.dll",
