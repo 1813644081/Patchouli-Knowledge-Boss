@@ -1,0 +1,11 @@
+{
+  "name": "codex/ring_warden/character/rear_circle_body",
+  "albedo": "codex/ring_warden/character/rear_circle_albedo",
+  "template_material": "af12e8e71f5d8ae7",
+  "parent": "7712ee7808e0ec50",
+  "albedo_slot": "ac652e43",
+  "rgba": [220, 200, 255, 255],
+  "size": 64,
+  "mips": 7,
+  "purpose": "Opaque skinned body-part material for the original rear-circle glyph geometry; no particle lifetime or smoke fade inputs."
+}

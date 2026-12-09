@@ -2,8 +2,8 @@
   "format": 1,
   "id": "codex.illuminate-ring-warden",
   "name": "帕秋莉·诺蕾姬 / Patchouli Knowledge",
-  "version": "0.8.11-rc.21",
-  "description": "帕秋莉 Boss rc.21：仅修复两角色背后法阵节点、显示与死亡隐藏，法阵迁至节点96；保留已实测通过的rc.20构造物悬停及其余修改。",
+  "version": "0.8.11-rc.22",
+  "description": "帕秋莉 Boss rc.22：仅返修两角色背后法阵显示，改用角色身体蒙皮材质；保留原几何、节点96、碰撞、rc.20悬停和其他战斗逻辑。",
   "gameplay": true,
   "code": {
     "dll": "ring_warden.dll",
