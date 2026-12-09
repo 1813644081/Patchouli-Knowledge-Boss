@@ -124,16 +124,16 @@ static void clear_arsenal(void)
 static bool rear_circle_pose(uint32_t entity,float radius,float pose[16])
 {
     const uint32_t unit=entity_unit(entity);
-    if (!unit || !node_count || node_count(unit)<101 || !node_position) return false;
-    /* Visual vertices and Physics now share node 100 in every LOD. This pose
+    if (!rear_circle_unit_valid(unit) || !node_position) return false;
+    /* Visual vertices and Physics share the exported node in every LOD. This pose
      * is only an emission origin; never reconstruct it from a target heading. */
     memset(pose,0,16*sizeof(float));pose[0]=pose[5]=pose[10]=radius;pose[15]=1;
-    return read_value(node_position(unit,100),0,pose+12,3*sizeof(float)) && encounter_point_valid(pose+12);
+    return read_value(node_position(unit,REAR_CIRCLE_NODE_INDEX),0,pose+12,3*sizeof(float)) && encounter_point_valid(pose+12);
 }
 
 static void enable_rear_circle_actors(uint32_t unit)
 {
-    if (!unit || !actor_by_name || !enable_unit_actors || !node_count || node_count(unit)<101u) return;
+    if (!actor_by_name || !enable_unit_actors || !restore_live_rear_circle(unit)) return;
     uint32_t actors[sizeof rear_circle_actor_names/sizeof rear_circle_actor_names[0]],count=0;
     for (unsigned i=0;i<sizeof rear_circle_actor_names/sizeof rear_circle_actor_names[0];++i) {
         const uint32_t actor=actor_by_name(unit,rear_circle_actor_names[i],NULL);
@@ -144,7 +144,7 @@ static void enable_rear_circle_actors(uint32_t unit)
     const unsigned slot=unit==(uint32_t)familiar_unit ? 1u : 0u;
     const unsigned expected=slot ? 25u : 33u;
     if (reported[slot]!=unit || reported_count[slot]!=count) {
-        api->log(owner,"%s rear-circle bone 100, native hit actors %u/%u on unit %08x",slot ? "Koakuma" : "Patchouli",count,expected,unit);
+        api->log(owner,"%s rear-circle bone %u, native hit actors %u/%u on unit %08x",slot ? "Koakuma" : "Patchouli",REAR_CIRCLE_NODE_INDEX,count,expected,unit);
         reported[slot]=unit;reported_count[slot]=count;
     }
 }

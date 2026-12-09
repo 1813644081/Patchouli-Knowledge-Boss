@@ -363,6 +363,7 @@ static void test_finale_timeline(void)
 }
 
 #include "prop_pose_regression.h"
+#include "rear_circle_regression.h"
 
 int main(void)
 {
@@ -631,6 +632,7 @@ int main(void)
     measured=metric_begin(NAN);metric_finish(&measured);assert(metric_frame_count==1 && metric_frame_cursor==1);
     VirtualFree(first,0,MEM_RELEASE);VirtualFree(second,0,MEM_RELEASE);
     test_prop_pose();
+    test_rear_circle();
     puts("PASS: private component alias/read-only/write/readback/node-map refusal and donor preservation; native objective relocation/identity/generation/completion; prop retirement/world-motion/parent/network; movement; overhead; companion death/recovery; wire replay/host/epoch/malformed/termination; late-join dedup/tombstones; clock/latency; rolling 60-message budget; host-change suspension; complete direct-hook rollback; terrain; retired world; visual ownership/performance counters; finale exact layer counts/common corridor/real trajectory warning coverage/native-slot completion/source identity/lateness/end-window");
     return 0;
 }

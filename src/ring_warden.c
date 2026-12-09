@@ -1023,22 +1023,19 @@ static uint32_t entity_unit(uint32_t entity)
 }
 
 #include "entity_identity.h"
+#include "rear_circle.h"
 
 
 /* Build 25480438's corpse service uses physics handle mask 5 and ragdoll
  * level 3 to retire bodies. Level 0 requests the full physics simulation. */
 static uint32_t activate_boss_ragdoll(uint32_t unit)
 {
-    /* Death only: hide the rear-circle bone (the embedded circle is skinned to
-     * node 100), so the circle disappears with the ragdoll. */
+    /* Death only: hide the embedded circle using the same exported mapping
+     * as live restoration and the native collision actors. */
     /* UnitNumSceneGraphItems is helldivers2.exe+0x2047B0.  A corpse's unit
      * handle can be retired between the kill event and corpse_recheck; calling
      * it on that stale handle is the exact access violation seen in r73. */
-    if (unit && unit_from_handle && unit_from_handle(unit) && node_count &&
-        node_count(unit)>100u && set_local_scale) {
-        const float hidden[3]={.0001f,.0001f,.0001f};
-        set_local_scale(unit,100,hidden);
-    }
+    rear_circle_visibility(unit,false);
     if (!unit || !unit_from_handle || !unit_from_handle(unit) || !unit_resource_name ||
         !unit_physics_handles || !set_ragdoll_level || !can_get_resource) return 0;
     const HfRef resource=unit_resource_name(unit);
@@ -1063,9 +1060,7 @@ static void release_corpse_hit_actors(uint32_t unit)
         !unit_physics_handles || !enable_unit_actors) return;
     const HfRef resource=unit_resource_name(unit);
     if (!resource || (resource!=unit_resource && resource!=familiar_unit_resource)) return;
-    if (set_local_scale && node_count && node_count(unit)>=101) {
-        const float hidden[3]={.0001f,.0001f,.0001f};set_local_scale(unit,100,hidden);
-    }
+    rear_circle_visibility(unit,false);
     _Alignas(16) uint8_t info[0x60]={0};
     if (unit_physics_handles(unit,5,info)<=0) return;
     const uint32_t *handles;
@@ -1081,6 +1076,10 @@ static uint32_t protect_corpse(uint32_t entity,uint32_t unit,ULONGLONG now)
     corpse_entity=entity;
     corpse_unit=unit;
     corpse_recheck=now+110u;
+    circle_corpse_identity=(NativeIdentity){0};
+    native_identity(entity,boss_resource,boss.network,unit,NULL,&circle_corpse_identity);
+    circle_corpse_object=unit_from_handle && unit ? unit_from_handle(unit) : NULL;
+    circle_corpse_epoch=combat_epoch;
     release_corpse_hit_actors(unit);
     return activate_boss_ragdoll(unit);
 }
@@ -4459,8 +4458,10 @@ static void tick(HfMod *mod, float dt, void *user)
     }
     if (corpse_unit && corpse_recheck && now>=corpse_recheck) {
         corpse_recheck=0;
-        release_corpse_hit_actors(corpse_unit);
-        activate_boss_ragdoll(corpse_unit);
+        if (circle_corpse_current()) {
+            release_corpse_hit_actors(corpse_unit);
+            activate_boss_ragdoll(corpse_unit);
+        }
     }
     if (boss.entity == INVALID_ENTITY && (back_circle_unit || arsenal_start)) clear_arsenal();
     if (seal_unit && (boss.entity == INVALID_ENTITY || !boss.casting || now >= seal_until)) remove_seal();
