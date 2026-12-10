@@ -2,8 +2,8 @@
   "format": 1,
   "id": "codex.illuminate-ring-warden",
   "name": "帕秋莉·诺蕾姬 / Patchouli Knowledge",
-  "version": "0.8.11-rc.25",
-  "description": "帕秋莉Boss rc.25：保留2厘米法阵厚度，修正两角色各8级模型的表面法线；不改变轮廓、贴图、骨骼、碰撞与战斗源码。",
+  "version": "0.8.11-rc.26",
+  "description": "帕秋莉Boss rc.26：恢复法阵原生渲染登记标志，修复LOD引用未登记网格引发的崩溃；保留rc.25法线、2厘米厚度、碰撞与已通过的悬停修复。",
   "gameplay": true,
   "code": {
     "dll": "ring_warden.dll",
