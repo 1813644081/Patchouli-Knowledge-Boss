@@ -2,10 +2,20 @@
   "name": "codex/ring_warden/character/rear_circle_body",
   "albedo": "codex/ring_warden/character/rear_circle_albedo",
   "template_material": "af12e8e71f5d8ae7",
-  "parent": "7712ee7808e0ec50",
+  "albedo_template_parent": "7712ee7808e0ec50",
+  "parent": "ef050126eedc3e05",
   "albedo_slot": "ac652e43",
   "rgba": [220, 200, 255, 255],
   "size": 64,
   "mips": 7,
-  "purpose": "Opaque skinned body-part material for the original rear-circle glyph geometry; no particle lifetime or smoke fade inputs."
+  "emission_template": "assets/materials/circle_emission/native_flat_emissive.material",
+  "emission_template_material": "6e7b227c0c14d2bb",
+  "emission": {
+    "intensity_parameter": "02f6dc5b",
+    "color_parameter": "cb577b8f",
+    "intensity": 2.5,
+    "color_linear": [0.7156935005, 0.5775804404, 1.0],
+    "parent_gpu_sha256": "e59f1b4f197e934b8286f872efccf1a15e0a3e7588b5579960c637eb03ded8f0"
+  },
+  "purpose": "Native opaque flat emissive material for both rigid rear-circle meshes. Pale violet-white, independent of scene lights; geometry supplies cut-outs. The former private albedo texture is retained unchanged for compatibility but is not sampled."
 }

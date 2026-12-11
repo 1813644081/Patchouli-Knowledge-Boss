@@ -2,8 +2,8 @@
   "format": 1,
   "id": "codex.illuminate-ring-warden",
   "name": "帕秋莉·诺蕾姬 / Patchouli Knowledge",
-  "version": "0.8.11-rc.27",
-  "description": "帕秋莉Boss rc.27：法阵碰撞体改为跟随角色骨骼，修复动态物理将法阵拖入地下的问题。保留96号节点、法阵几何与判定形状、战斗逻辑及已通过的炮台悬停修复。待实机复测。",
+  "version": "0.8.11-rc.28",
+  "description": "帕秋莉Boss rc.28：为帕秋莉和小恶魔背后的法阵增加浅紫白自发光。仅更换法阵私有材质，保留已实测正常显示的rc.27法阵、模型碰撞和已通过的炮台悬停；战斗逻辑不变。发光效果待实机验收。",
   "gameplay": true,
   "code": {
     "dll": "ring_warden.dll",

@@ -4,3 +4,4 @@
 *.glb binary
 *.png binary
 *.wav binary
+*.material binary

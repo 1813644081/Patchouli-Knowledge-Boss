@@ -1,0 +1,32 @@
+{
+  "build": "25480438",
+  "name": "0x6e7b227c0c14d2bb",
+  "type": "0xeac0b497876adedf",
+  "source": "D:\\Programs Files (x86)\\HellForge\\game",
+  "parts": [
+    {
+      "archive": "2cf5d7a154dea63e",
+      "offset": 27136,
+      "size": 208,
+      "sha256": "7268797e282481b21daf04c1970dea5d05f8eb61fe855310092bcf6ecdf05f87"
+    },
+    {
+      "archive": "2cf5d7a154dea63e.gpu_resources",
+      "offset": 17386304,
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "archive": "2cf5d7a154dea63e.stream",
+      "offset": 22369728,
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "lookup": "current-game archive tables; local hints optional",
+  "full_bundle_hashes_checked": false,
+  "purpose": "Untouched native flat emissive material template; private clone receives only intensity and color overrides.",
+  "files": {
+    "native_flat_emissive.material": "7268797e282481b21daf04c1970dea5d05f8eb61fe855310092bcf6ecdf05f87"
+  }
+}
