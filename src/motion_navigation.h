@@ -1,7 +1,7 @@
-/* Six zero-damage native rays sample both heights and the body's width.
- * A timeout is UNKNOWN, never clear. A corridor is usable only after every
- * exact native projectile ticket has actually travelled beyond its near path. */
+/* Rays advise direction; they never authorize a horizontal teleport. Unknown
+ * probes stay UNKNOWN while native velocity/collision keeps the Boss moving. */
 enum { MOTION_RAYS=6 };
+enum { NAV_IDLE,NAV_PENDING,NAV_CLEAR,NAV_BLOCKED };
 typedef struct {unsigned state;bool tracked;uint32_t ticket;float start[3];} MotionRay;
 static uint32_t motion_probe_bolt,motion_probe_damage,motion_probe_blast;
 static bool motion_probe_ready;
@@ -28,12 +28,25 @@ static struct {
     const HfProjectileSystem *pool; /* identity only; never dereference this saved pointer */
     uint32_t entity,network,epoch,generation;
     bool active,certified;
-    unsigned turn;
+    unsigned turn,status;
     float start[3],base[2],ray[3],detour_start[3];
     ULONGLONG deadline,valid_until,retry,log_after;
     MotionRay rays[MOTION_RAYS];
+    bool have_progress;
+    float progress[3];
+    ULONGLONG progress_at;
 } motion_navigation;
 static void clear_motion_navigation(void) {memset(&motion_navigation,0,sizeof motion_navigation);}
+
+static void motion_navigation_velocity(const float wanted[2],float speed,float velocity[3])
+{
+    const unsigned turn=motion_navigation.turn;
+    const float side=boss.move_sequence%2 ? -1.0f : 1.0f;
+    const float angle=turn ? side*(turn<=4 ? (float)turn : -(float)(turn-4))*.7853981634f : 0;
+    const float c=cosf(angle),s=sinf(angle),limited=fminf(speed,4);
+    velocity[0]=(wanted[0]*c-wanted[1]*s)*limited;
+    velocity[1]=(wanted[0]*s+wanted[1]*c)*limited;
+}
 
 static void motion_probe_contact(const float *point)
 {
@@ -94,13 +107,24 @@ static void motion_navigate(const float position[3],float velocity[3],float dt,U
         velocity[0]=velocity[1]=0;return;
     }
     const float wanted[2]={velocity[0]/speed,velocity[1]/speed};
-    velocity[0]=velocity[1]=0;
-    if (!initialization_committed || !host_simulates_boss()) {clear_motion_navigation();return;}
+    if (!initialization_committed || !host_simulates_boss()) {clear_motion_navigation();velocity[0]=velocity[1]=0;return;}
     if (motion_navigation.entity!=boss.entity || motion_navigation.network!=boss.network || motion_navigation.epoch!=combat_epoch ||
         motion_navigation.generation!=terrain_query_generation) {
         clear_motion_navigation();motion_navigation.entity=boss.entity;motion_navigation.network=boss.network;
         motion_navigation.epoch=combat_epoch;motion_navigation.generation=terrain_query_generation;
     }
+    if (!motion_navigation.have_progress || horizontal_range(position,motion_navigation.progress)>=.25f) {
+        memcpy(motion_navigation.progress,position,12);motion_navigation.progress_at=now;motion_navigation.have_progress=true;
+    } else if (speed>=.5f && now-motion_navigation.progress_at>=1000u) {
+        /* Lack of actual progress requests a new route. It is not represented
+         * as a native collision result or as permission to cross an obstacle. */
+        motion_navigation.turn=(motion_navigation.turn+1u)%8u;
+        memcpy(motion_navigation.detour_start,position,12);
+        motion_navigation.active=motion_navigation.certified=false;
+        motion_navigation.progress_at=now;boss.blocked_until=now+900u;
+    }
+    motion_navigation.status=NAV_PENDING;
+    motion_navigation_velocity(wanted,speed,velocity);
     const float moved=hypotf(position[0]-motion_navigation.start[0],position[1]-motion_navigation.start[1]);
     const float lateral=fabsf((position[0]-motion_navigation.start[0])*motion_navigation.ray[1]-
         (position[1]-motion_navigation.start[1])*motion_navigation.ray[0]);
@@ -118,8 +142,13 @@ static void motion_navigate(const float position[3],float velocity[3],float dt,U
     }
     if (!motion_navigation.active) {
         if (now<motion_navigation.retry) return;
-        motion_navigation.retry=now+100;
-        if (!motion_probe_begin(system,position,wanted,now)) return;
+        motion_navigation.retry=now+500;
+        const uint32_t entity=boss.entity,network=boss.network,epoch=combat_epoch,generation=terrain_query_generation;
+        if (!motion_probe_begin(system,position,wanted,now)) {
+            if (!initialization_committed || !host_simulates_boss() || entity!=boss.entity || network!=boss.network ||
+                epoch!=combat_epoch || generation!=terrain_query_generation) velocity[0]=velocity[1]=0;
+            return;
+        }
     }
     uint32_t counter=0;const bool have_counter=read_value(system,PROJECTILE_COUNTER,&counter,4);
     bool clear=true,blocked=false;
@@ -143,17 +172,19 @@ static void motion_navigate(const float position[3],float velocity[3],float dt,U
             if (!motion_navigation.turn) memcpy(motion_navigation.detour_start,position,12);
             motion_navigation.turn=(motion_navigation.turn+1u)%8u;
             boss.motion_state=MOVE_SIDESTEP;
+            motion_navigation.status=NAV_BLOCKED;
+            velocity[0]=velocity[1]=0;
         }
         motion_navigation.active=motion_navigation.certified=false;motion_navigation.retry=now+100;
         if (now>=motion_navigation.log_after) {
-            api->log(owner,"[NAV] %s; hold/reprobe entity=%08x turn=%u",blocked ? "native near contact" : "unverified query",boss.entity,motion_navigation.turn);
+            api->log(owner,"[NAV] %s; native motion/reprobe entity=%08x turn=%u",blocked ? "native near contact: repath" : "unverified query: collision remains native",boss.entity,motion_navigation.turn);
             motion_navigation.log_after=now+2000;
         }
         return;
     }
     if (!clear) return;
     if (!motion_navigation.certified) {motion_navigation.certified=true;motion_navigation.valid_until=now+400;}
-    const float remaining=fmaxf(0,1.5f-hypotf(position[0]-motion_navigation.start[0],position[1]-motion_navigation.start[1]));
-    const float allowed=fminf(fminf(speed,4),remaining/fminf(dt,.1f));
+    motion_navigation.status=NAV_CLEAR;
+    const float allowed=fminf(speed,4);
     velocity[0]=motion_navigation.ray[0]*allowed;velocity[1]=motion_navigation.ray[1]*allowed;
 }

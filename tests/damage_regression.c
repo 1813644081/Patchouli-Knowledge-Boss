@@ -9,7 +9,14 @@ static void fixture_log(HfMod *mod,const char *format,...)
 motion_logs+=!strncmp(format,"[MOTION-AUDIT]",14);}
 static uint32_t fixture_state(HfMod *mod) {(void)mod;return HF_STATE_MISSION;}
 static int fixture_authority(HfMod *mod,uint32_t entity) {(void)mod;(void)entity;return 1;}
-static uintptr_t fixture_global(HfMod *mod,const char *name) {(void)mod;(void)name;return 0;}
+static HfEngineCore fixture_core;
+static void *fixture_core_ptr=&fixture_core;
+static uint8_t fixture_object[32],fixture_world[8];
+static void *fixture_worlds[1]={fixture_world};
+static void *fixture_unit(uint32_t unit) {return unit==90 ? fixture_object : NULL;}
+static HfRef fixture_resource(uint32_t unit) {return unit==90 ? unit_resource : 0;}
+static uintptr_t fixture_global(HfMod *mod,const char *name)
+{(void)mod;return !strcmp(name,"EngineCore") ? (uintptr_t)&fixture_core_ptr : 0;}
 static uint32_t fixture_resolve(HfMod *mod,uint32_t network) {(void)mod;return network==77 ? 42 : 0;}
 static uint8_t *fixture_descriptor(uint32_t entity) {return entity==42 ? descriptor : NULL;}
 static int fixture_listener(HfMod *mod,uint32_t id,HfRpcListener callback,void *data,int32_t priority)
@@ -22,6 +29,9 @@ static void fixture_motion(void *manager,uint32_t index,float dt,uint64_t r9,uin
 }
 static void check_motion_observation(void)
 {
+    fixture_core.world_count=1;fixture_core.worlds=fixture_worlds;
+    memcpy(fixture_object+24,&fixture_worlds[0],8);
+    unit_from_handle=fixture_unit;unit_resource_name=fixture_resource;unit_resource=0xABCD;
     float positions[0xA4/4]={10,20,30},sources[0x2C/4]={10,20,30};
     uint8_t records[0x84]={0};void *descriptors[]={descriptor};
     const int32_t parent=-1;memcpy(records+0x3C,&parent,4);
@@ -54,7 +64,7 @@ static void check_motion_observation(void)
     positions[0]=NAN;audit_motion_end(&a,&manager,0);CHECK(motion_logs==1);positions[0]=10;
     original_move_object=fixture_motion;motion_audit_next=0;
     move_object(&manager,0,.016f,1,2,3);
-    CHECK(motion_calls==1 && motion_logs==2 && !memcmp(positions,planned,12) && !memcmp(sources,planned,12));
+    CHECK(motion_calls==1 && motion_logs==2 && positions[0]>10.02f && positions[0]<10.04f && !memcmp(sources,(float[3]){10,20,30},12));
     // Reused entity with a different resource is passed through only once.
     memcpy(descriptor,&(HfRef){0xCAFE},8);positions[0]=10;motion_audit_next=0;
     move_object(&manager,0,.016f,1,2,3);CHECK(motion_calls==2 && motion_logs==2 && positions[0]<10.04f);
@@ -62,7 +72,7 @@ static void check_motion_observation(void)
 }
 int main(void)
 {
-    HfApi mock={.read=fixture_read,.log=fixture_log,.game_state=fixture_state,.entity_of_network=fixture_resolve,
+    HfApi mock={.size=sizeof(HfApi),.read=fixture_read,.log=fixture_log,.game_state=fixture_state,.entity_of_network=fixture_resolve,
         .is_authority=fixture_authority,.global=fixture_global,.rpc_listen=fixture_listener};
     const HfApi *pointer=&mock;owner=(HfMod *)&pointer;api=&mock;initialization_committed=true;runtime_core_ready=true;
     describe_entity=fixture_descriptor;boss_resource=0xB00;

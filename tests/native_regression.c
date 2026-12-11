@@ -258,7 +258,7 @@ static void test_motion_navigation(HfApi *mock)
     clear_motion_navigation();fixture_native_shots=0;
     const float position[3]={10,20,5};float velocity[3]={4,0,0};
     motion_navigate(position,velocity,.016f,1000);
-    assert(!velocity[0] && !velocity[1] && fixture_native_shots==6 && motion_navigation.active);
+    assert(velocity[0]==4 && !velocity[1] && fixture_native_shots==6 && motion_navigation.active && !motion_navigation.certified);
     float crossing[3];memcpy(crossing,motion_navigation.rays[0].start,12);crossing[0]+=2;
     terrain_queries[0]=(TerrainQuery){.state=1,.generation=terrain_query_generation,.key=0x1000,.started=GetTickCount64(),
         .start={crossing[0],crossing[1],60},.ray={0,0,-1}};
@@ -268,61 +268,61 @@ static void test_motion_navigation(HfApi *mock)
     assert(consume_collision_query(terrain_probe_blast,crossing));
     assert(motion_navigation.rays[0].state==1 && terrain_queries[0].state==2);
     assert(!consume_collision_query(999,crossing));terrain_queries[0].state=0;
-    advance_navigation_rays(pool,4.9f);velocity[0]=4;motion_navigate(position,velocity,.016f,1001);
-    assert(!velocity[0]); // no clearance based only on elapsed time or a short ray
-    advance_navigation_rays(pool,6);velocity[0]=4;motion_navigate(position,velocity,.016f,1002);
+    advance_navigation_rays(pool,4.9f);velocity[0]=4;velocity[1]=0;motion_navigate(position,velocity,.016f,1001);
+    assert(velocity[0]==4 && !motion_navigation.certified); // native movement is allowed; short ray never certifies clearance
+    advance_navigation_rays(pool,6);velocity[0]=4;velocity[1]=0;motion_navigate(position,velocity,.016f,1002);
     assert(velocity[0]==4 && !velocity[1] && motion_navigation.certified);
-    float near_limit[3]={11.49f,20,5};velocity[0]=4;motion_navigate(near_limit,velocity,.016f,1003);
-    assert(velocity[0]>0 && velocity[0]<1); // cannot outrun the certified corridor
-    velocity[0]=4;motion_navigate(position,velocity,.016f,1403);
-    assert(!velocity[0] && fixture_native_shots==12); // expired certificate needs fresh tickets
+    float near_limit[3]={11.49f,20,5};velocity[0]=4;velocity[1]=0;motion_navigate(near_limit,velocity,.016f,1003);
+    assert(velocity[0]==4); // native collision, not a certificate, constrains XY
+    velocity[0]=4;velocity[1]=0;motion_navigate(position,velocity,.016f,1501);
+    assert(velocity[0]==4 && !motion_navigation.certified && fixture_native_shots==12); // fresh tickets without freezing native movement
     float hit[3];for (unsigned a=0;a<3;++a) hit[a]=motion_navigation.rays[0].start[a]+2*motion_navigation.ray[a];
-    motion_probe_contact(hit);velocity[0]=4;motion_navigate(position,velocity,.016f,1404);
+    motion_probe_contact(hit);velocity[0]=4;velocity[1]=0;motion_navigate(position,velocity,.016f,1502);
     assert(!velocity[0] && motion_navigation.turn==1 && !motion_navigation.active);
-    velocity[0]=4;motion_navigate(position,velocity,.016f,1505);assert(!velocity[0]);
-    advance_navigation_rays(pool,6);velocity[0]=4;motion_navigate(position,velocity,.016f,1506);
+    velocity[0]=4;velocity[1]=0;motion_navigate(position,velocity,.016f,1603);assert(velocity[0]>2 && velocity[1]>2 && !motion_navigation.certified);
+    advance_navigation_rays(pool,6);velocity[0]=4;velocity[1]=0;motion_navigate(position,velocity,.016f,1604);
     assert(velocity[0]>2 && velocity[1]>2 && hypotf(velocity[0],velocity[1])<=4.001f);
     clear_terrain_queries();velocity[0]=4;velocity[1]=0;navigation_fire_mode=1;
-    motion_navigate(position,velocity,.016f,2000);assert(!velocity[0]);
-    velocity[0]=4;motion_navigate(position,velocity,.016f,2651);assert(!velocity[0] && !motion_navigation.active);
-    clear_motion_navigation();navigation_fire_mode=2;velocity[0]=4;
+    motion_navigate(position,velocity,.016f,2000);assert(velocity[0]==4 && !motion_navigation.certified);
+    velocity[0]=4;velocity[1]=0;motion_navigate(position,velocity,.016f,2651);assert(velocity[0]==4 && !motion_navigation.active);
+    clear_motion_navigation();navigation_fire_mode=2;velocity[0]=4;velocity[1]=0;
     const unsigned before=fixture_native_shots;motion_navigate(position,velocity,.016f,3000);
     assert(!velocity[0] && !motion_navigation.active && fixture_native_shots==before+1);
-    navigation_fire_mode=0;velocity[0]=4;motion_navigate(position,velocity,.016f,4000);
+    navigation_fire_mode=0;velocity[0]=4;velocity[1]=0;motion_navigate(position,velocity,.016f,4000);
     advance_navigation_rays(pool,6);
     const unsigned slot=motion_navigation.rays[0].ticket&(PROJECTILE_SLOTS-1);
-    memcpy(pool+PROJECTILE_TYPE+slot*4,&(uint32_t){999},4);velocity[0]=4;
-    motion_navigate(position,velocity,.016f,4001);assert(!velocity[0]); // wrong native identity refuses clearance
-    ++combat_epoch;velocity[0]=4;motion_navigate(position,velocity,.016f,4002);assert(!velocity[0]);
-    combat_authority_lost=true;velocity[0]=4;motion_navigate(position,velocity,.016f,4003);
+    memcpy(pool+PROJECTILE_TYPE+slot*4,&(uint32_t){999},4);velocity[0]=4;velocity[1]=0;
+    motion_navigate(position,velocity,.016f,4001);assert(velocity[0]==4 && !motion_navigation.certified); // wrong native identity refuses clearance
+    ++combat_epoch;velocity[0]=4;velocity[1]=0;motion_navigate(position,velocity,.016f,4002);assert(velocity[0]==4 && !motion_navigation.certified);
+    combat_authority_lost=true;velocity[0]=4;velocity[1]=0;motion_navigate(position,velocity,.016f,4003);
     assert(!velocity[0] && !motion_navigation.active);combat_authority_lost=false;
-    velocity[0]=4;motion_navigate(position,velocity,.016f,5000);advance_navigation_rays(pool,6);
-    velocity[0]=4;motion_navigate(position,velocity,.016f,5001);assert(velocity[0]==4);
+    velocity[0]=4;velocity[1]=0;motion_navigate(position,velocity,.016f,5000);advance_navigation_rays(pool,6);
+    velocity[0]=4;velocity[1]=0;motion_navigate(position,velocity,.016f,5001);assert(velocity[0]==4);
     const size_t pool_bytes=PROJECTILE_TYPE+PROJECTILE_SLOTS*4;
     uint8_t *replacement=malloc(pool_bytes);assert(replacement);memcpy(replacement,pool,pool_bytes);
-    fixture_projectile_ptr=replacement;velocity[0]=4;const unsigned replaced_shots=fixture_native_shots;
-    motion_navigate(position,velocity,.016f,5002);assert(!velocity[0] && fixture_native_shots==replaced_shots+6);
+    fixture_projectile_ptr=replacement;velocity[0]=4;velocity[1]=0;const unsigned replaced_shots=fixture_native_shots;
+    motion_navigate(position,velocity,.016f,5002);assert(velocity[0]==4 && !motion_navigation.certified && fixture_native_shots==replaced_shots+6);
     fixture_projectile_ptr=pool;free(replacement);
     clear_motion_navigation();
     ULONGLONG cycle_time=7000;
     for (unsigned attempt=0;attempt<8;++attempt,cycle_time+=102) {
         velocity[0]=4;velocity[1]=0;motion_navigate(position,velocity,.016f,cycle_time);
-        assert(motion_navigation.active && !velocity[0]);
+        assert(motion_navigation.active && !motion_navigation.certified && hypotf(velocity[0],velocity[1])>3.99f);
         float contact[3];for (unsigned a=0;a<3;++a) contact[a]=motion_navigation.rays[0].start[a]+2*motion_navigation.ray[a];
         consume_collision_query(motion_probe_blast,contact);
-        velocity[0]=4;motion_navigate(position,velocity,.016f,cycle_time+1);
+        velocity[0]=4;velocity[1]=0;motion_navigate(position,velocity,.016f,cycle_time+1);
         assert(!motion_navigation.active && !velocity[0] && motion_navigation.turn==(attempt+1)%8);
     }
-    velocity[0]=4;motion_navigate(position,velocity,.016f,cycle_time);
+    velocity[0]=4;velocity[1]=0;motion_navigate(position,velocity,.016f,cycle_time);
     assert(motion_navigation.ray[0]>.999f && fabsf(motion_navigation.ray[1])<.001f); // retry forward after a complete turn
-    advance_navigation_rays(pool,6);velocity[0]=4;motion_navigate(position,velocity,.016f,cycle_time+1);
+    advance_navigation_rays(pool,6);velocity[0]=4;velocity[1]=0;motion_navigate(position,velocity,.016f,cycle_time+1);
     assert(velocity[0]==4); // corridor opens after a transient obstruction
-    clear_motion_navigation();velocity[0]=4;motion_navigate(position,velocity,.016f,9000);advance_navigation_rays(pool,6);
-    velocity[0]=4;motion_navigate(position,velocity,.016f,9651);
-    assert(!velocity[0] && !motion_navigation.active); // even a positive native sample is too old
-    clear_motion_navigation();velocity[0]=4;const unsigned edge_shots=fixture_native_shots;
+    clear_motion_navigation();velocity[0]=4;velocity[1]=0;motion_navigate(position,velocity,.016f,9000);advance_navigation_rays(pool,6);
+    velocity[0]=4;velocity[1]=0;motion_navigate(position,velocity,.016f,9651);
+    assert(velocity[0]==4 && !motion_navigation.active); // old positive sample cannot certify clearance
+    clear_motion_navigation();velocity[0]=4;velocity[1]=0;const unsigned edge_shots=fixture_native_shots;
     motion_navigate((float[3]){99999.8f,0,99999.8f},velocity,.016f,10000);
-    assert(!velocity[0] && fixture_native_shots==edge_shots && !motion_navigation.active);
+    assert(velocity[0]==4 && fixture_native_shots==edge_shots && !motion_navigation.active);
     clear_motion_navigation();fixture_projectile_ptr=NULL;free(pool);
     fixture_mode=saved_mode;memcpy(fixture_mission+0x14,&saved_flags,4);boss=saved_boss;combat_epoch=saved_epoch;
     *mock=saved_api;fixture_native_shots=saved_shots;initialization_committed=saved_init;combat_authority_lost=saved_authority;

@@ -229,7 +229,7 @@ typedef struct BossInstance {
     unsigned blast_victim_count;
     float spell_aim[3], spell_position[3], stone_origin[3], spell_seal_center[3];
     float hover_anchor[3], hover_target[3], heading, hover_z, glide;
-    float flight_position[3];
+    float flight_position[3], flight_target_z;
     float move_goal[3];
     unsigned move_sequence;
     ULONGLONG next_reposition, blocked_until, chase_until;
@@ -1513,19 +1513,6 @@ static void damage_players_near(const float center[3], float radius, int32_t low
     }
 }
 
-static bool motion_matches(const void *descriptors, uint32_t index)
-{
-    const void *descriptor = NULL;
-    uint32_t entity = INVALID_ENTITY, flags = 0, unit = 0, network = INVALID_NETWORK;
-    HfRef resource = 0;
-    return read_value(descriptors, sizeof descriptor * index, &descriptor, sizeof descriptor) &&
-           read_value(descriptor, 8, &entity, sizeof entity) && entity == boss.entity &&
-           boss_resource && read_value(descriptor, 0, &resource, sizeof resource) && resource == boss_resource &&
-           read_value(descriptor, 12, &unit, sizeof unit) && unit && unit != UINT32_MAX &&
-           read_value(descriptor, 16, &network, sizeof network) && network == boss.network &&
-           read_value(descriptor, 0x14, &flags, sizeof flags) && (flags & 1u);
-}
-
 static void reposition_after_attack(const float position[3], ULONGLONG now)
 {
     if (now < boss.next_reposition) return;
@@ -1548,104 +1535,13 @@ static void toggle_unit_hit_actors(uint32_t unit, bool enabled)
         enable_unit_actors(ids, count, enabled);
 }
 
-static void steer_boss(const float position[3], float dt)
-{
-    if (!set_velocity) return;
-    const ULONGLONG now=GetTickCount64();
-    const bool locked=boss.casting || boss.preparing_bolt || now<boss.turn_locked_until;
-    const bool recovering=now<boss.motion_recover_until;
-    if (locked || recovering || !boss.has_target || horizontal_range(position,boss.hover_target)<18 ||
-        horizontal_range(position,boss.hover_target)>28 || horizontal_range(position,boss.move_goal)<.7f || now<boss.blocked_until) {
-        if (!encounter_motion_goal(position,boss.hover_target,boss.hover_anchor,boss.has_target,locked,recovering,
-            now<boss.blocked_until,boss.move_sequence%2 ? -1 : 1,boss.move_goal,&boss.motion_state)) return;
-    }
-    const HfMotionManager *manager = hf_global_MotionManager(owner);
-    const void *descriptors = NULL, *records = NULL;
-    uint32_t count = 0;
-    if (!read_value(manager, offsetof(HfMotionManager, count), &count, sizeof count) || count > 65536 ||
-        !read_value(manager, offsetof(HfMotionManager, descriptors), &descriptors, sizeof descriptors) ||
-        !read_value(manager, offsetof(HfMotionManager, records), &records, sizeof records) || !records) return;
-    if (boss.motion_index >= count || !motion_matches(descriptors, boss.motion_index)) {
-        InterlockedExchange(&hover_motion_index, 0);
-        uint32_t index = 0;
-        while (index < count && !motion_matches(descriptors, index)) ++index;
-        boss.motion_index = index;
-        if (index == count) return;
-    }
-
-    float desired[3] = {0, 0, clampf(3.0f * (boss.hover_anchor[2] - position[2]), -4.5f, 3.0f)}, current[3];
-    if (boss.has_target) {
-        const float gx = boss.move_goal[0] - position[0], gy = boss.move_goal[1] - position[1];
-        const float distance = fmaxf(hypotf(gx, gy), .01f);
-        const float speed = clampf(distance * .65f, 0, 4.0f);
-        desired[0] = gx * speed / distance;
-        desired[1] = gy * speed / distance;
-    }
-    const float dx = boss.hover_anchor[0] - position[0], dy = boss.hover_anchor[1] - position[1];
-    const float home_distance = hypotf(dx, dy);
-    if (!boss.has_target && home_distance > 1.2f) {
-        const float speed = clampf(home_distance - .65f, 0.0f, 5.0f);
-        desired[0] = speed * dx / home_distance;
-        desired[1] = speed * dy / home_distance;
-    } else if (boss.has_target && home_distance > 56.0f) {
-        const float outward = (desired[0] * -dx + desired[1] * -dy) / home_distance;
-        const float correction = fmaxf(outward, 0.0f) + clampf((home_distance - 56.0f) * .6f, 0.0f, 4.0f);
-        desired[0] += correction * dx / home_distance;
-        desired[1] += correction * dy / home_distance;
-    }
-    if (last_spell.start) {
-        const float stopped[3] = {0,0,0};
-        InterlockedExchange(&hover_motion_index, (LONG)boss.motion_index + 1);
-        set_velocity(NULL, boss.entity, stopped);
-        return;
-    }
-    if (locked || recovering) desired[0]=desired[1]=0;
-    const float horizontal_speed=hypotf(desired[0],desired[1]);
-    if (horizontal_speed>4.0f) for (unsigned a=0;a<2;++a) desired[a]*=4.0f/horizontal_speed;
-    if (locked || recovering) clear_motion_navigation();
-    else motion_navigate(boss.flight_position,desired,dt,now);
-
-    const float glide = clampf((hypotf(desired[0], desired[1]) - 0.3f) / 2.4f, 0.0f, 1.0f);
-    const float glide_step = 3.8f * clampf(dt, 0.0f, 0.10f);
-    boss.glide += clampf(glide - boss.glide, -glide_step, glide_step);
-    InterlockedExchange(&visual_moving, (LONG)lroundf(1000.0f * boss.glide));
-    const float floor = boss.has_target ? boss.hover_target[2] : boss.hover_anchor[2] - 2.8f;
-    const float excursion = boss.move_sequence % 2u ? 7.0f : 5.0f;
-    const float wanted_z = boss.has_target ? floor + (meteor_interlude() ? 50.0f : excursion) : floor + 2.8f;
-    const float max_ascent = (meteor_interlude() || GetTickCount64()<familiar_return_until ? 8.0f : 1.2f) * clampf(dt, 0.0f, 0.10f);
-    if (!locked) boss.hover_z += clampf(wanted_z - boss.hover_z, -max_ascent, max_ascent);
-    encounter_horizontal_step(boss.flight_position,desired,dt,4.0f);
-    boss.flight_position[2]=boss.hover_z;
-    for (unsigned i=0;i<3;++i) {
-        LONG coordinate;
-        memcpy(&coordinate,&boss.flight_position[i],sizeof coordinate);
-        InterlockedExchange(&flight_coordinates[i],coordinate);
-    }
-    desired[2] = 0;
-    LONG altitude;
-    memcpy(&altitude, &boss.hover_z, sizeof altitude);
-    InterlockedExchange(&hover_altitude, altitude);
-    InterlockedExchange(&hover_motion_index, (LONG)boss.motion_index + 1);
-    if (!read_value(records, (size_t)boss.motion_index * 0x84, current, sizeof current)) return;
-    for (unsigned i = 0; i < 3; ++i) {
-        if (!isfinite(current[i])) return;
-        /* Keep target changes smooth while preserving large transient knockback. */
-        if (fabsf(current[i]) > 25.0f) return;
-        desired[i] = desired[i] * 0.7f + current[i] * 0.3f;
-    }
-    set_velocity(NULL, boss.entity, desired);
-    if (InterlockedCompareExchange(&hover_position_written, 2, 1) == 1)
-        api->log(owner, "Boss hover altitude applied through the native motion step");
-    if (!boss.motion_logged) {
-        api->log(owner, "Boss hover controller active: motion index %u, target-relative altitude 5-7 m, stage 3 altitude 50 m", boss.motion_index);
-        boss.motion_logged = true;
-    }
-}
+#include "boss_motion_impl.h"
 
 #include "motion_audit.h"
 
 static void move_object(void *motion, uint32_t index, float dt, uint64_t r9, uint64_t s5, uint64_t s6)
 {
+    const BossMotionTick boss_step=boss_motion_begin(motion,index,dt);
 #if PATCHOULI_DIAGNOSTICS
     const MotionAudit trace = audit_motion_begin(motion,index,dt);
 #endif
@@ -1715,12 +1611,7 @@ static void move_object(void *motion, uint32_t index, float dt, uint64_t r9, uin
         memcpy(result, coordinates, sizeof coordinates);
         return;
     }
-    LONG coordinates[3];
-    for (unsigned i=0;i<3;++i) coordinates[i]=InterlockedCompareExchange(&flight_coordinates[i],0,0);
-    int32_t parent;
-    if (read_value(manager->records,index*0x84u+0x3Cu,&parent,sizeof parent) && parent==-1)
-        memcpy((uint8_t *)manager->sources+index*0x2Cu,coordinates,sizeof coordinates);
-    memcpy(result,coordinates,sizeof coordinates);
+    boss_motion_commit(&boss_step,manager,index);
 
 }
 
@@ -1947,9 +1838,8 @@ static void apply_flight_root(uint32_t unit)
         !isfinite(point[0]) || !isfinite(point[1]) || !isfinite(point[2]) ||
         fabsf(goal-point[2]) > 70.0f) return;
     if (local) {
-        LONG coordinates[3];
-        for (unsigned i=0;i<3;++i) coordinates[i]=InterlockedCompareExchange(&flight_coordinates[i],0,0);
-        memcpy(point,coordinates,sizeof point);
+        /* Only copy the native resolved pose; never the planned XY path. */
+        if (!boss_motion_committed(unit,point)) return;
     } else {
         LONG coordinates[3];float remote[3];
         for (unsigned i=0;i<3;++i) coordinates[i]=InterlockedCompareExchange(&flight_coordinates[i],0,0);
@@ -1963,7 +1853,7 @@ static void apply_flight_root(uint32_t unit)
 
 typedef struct {
     uint32_t protocol,network,sequence,phase,cast_mode,cast_age;
-    float position[3],heading;
+    float position[3],heading,target_z;
 } FlightSnapshot;
 _Static_assert(sizeof(FlightSnapshot)<=HF_SHARE_VALUE_MAX,"flight snapshot too large");
 
@@ -1975,10 +1865,11 @@ static void sync_flight_height(ULONGLONG now)
             next_flight_share=0;
         } else if (boss.hover_initialized && now>=next_flight_share && api->share_set) {
             const uint32_t cast=(uint32_t)InterlockedCompareExchange(&visual_cast,0,0);
-            FlightSnapshot packet={.protocol=2,.network=boss.network,.sequence=++flight_sequence,
+            FlightSnapshot packet={.protocol=3,.network=boss.network,.sequence=++flight_sequence,
                 .phase=boss.phase,.cast_mode=cast&7u,
                 .cast_age=cast ? (uint32_t)now-(cast&~7u) : UINT32_MAX,
-                .position={boss.flight_position[0],boss.flight_position[1],boss.hover_z},.heading=boss.heading};
+                .heading=boss.heading,.target_z=boss.flight_target_z};
+            if (!entity_position(boss.entity,packet.position)) {next_flight_share=now+100u;return;}
             const int result=encounter_share_set(owner,flight_share_key,&packet,sizeof packet);
             next_flight_share=now+(result ? 250u : 100u);
         }
@@ -1987,14 +1878,15 @@ static void sync_flight_height(ULONGLONG now)
     FlightSnapshot packet;
     const bool available=api->share_get &&
         encounter_share_get(owner,flight_share_key,&packet,sizeof packet)==sizeof packet &&
-        packet.protocol==2 && packet.network==boss.network && packet.phase>=1 && packet.phase<=4 &&
-        packet.cast_mode<LOCAL_CLIPS && isfinite(packet.heading) && encounter_point_valid(packet.position);
+        packet.protocol==3 && packet.network==boss.network && packet.phase>=1 && packet.phase<=4 &&
+        packet.cast_mode<LOCAL_CLIPS && isfinite(packet.heading) && encounter_point_valid(packet.position) &&
+        isfinite(packet.target_z) && fabsf(packet.target_z)<100000.0f;
     if (available && (!remote_flight_received || encounter_sequence_after(packet.sequence,remote_flight_sequence))) {
         remote_flight_sequence=packet.sequence;remote_flight_received=true;
         for (unsigned i=0;i<3;++i) {LONG bits;memcpy(&bits,&packet.position[i],4);InterlockedExchange(&flight_coordinates[i],bits);}
         LONG bits;memcpy(&bits,&packet.position[2],4);InterlockedExchange(&remote_flight_z,bits);
         memcpy(&bits,&packet.heading,4);InterlockedExchange(&visual_heading,bits);
-        boss.heading=packet.heading;boss.phase=packet.phase;
+        boss.heading=packet.heading;boss.phase=packet.phase;boss.flight_target_z=packet.target_z;
         const uint32_t cast=packet.cast_mode && packet.cast_age<10000u ?
             (((uint32_t)now-packet.cast_age)&~7u)|packet.cast_mode : 0;
         InterlockedExchange(&visual_cast,(LONG)cast);

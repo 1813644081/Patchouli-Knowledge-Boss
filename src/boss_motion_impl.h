@@ -1,0 +1,220 @@
+/* Boss-only movement. Native MoveObject owns XY collision resolution. The
+ * spawn event carries the request's network id; compare motion to the current
+ * entity descriptor, retaining any known network identity from the spawn. */
+typedef struct {
+    const HfMotionManager *manager;
+    const void *descriptors,*descriptor,*records,*positions,*sources;
+    NativeIdentity identity;
+    uint32_t epoch,index;
+    float source[3],velocity[3];
+} BossMotionBinding;
+
+typedef struct {
+    volatile LONG sequence,epoch,entity,unit,network,index,point[3];
+    volatile LONG64 tick;
+} BossMotionMailbox;
+typedef struct {uint32_t epoch,entity,unit,network,index;float point[3];ULONGLONG tick;} BossMotionSample;
+static BossMotionMailbox boss_motion_intent,boss_motion_result;
+static ULONGLONG boss_motion_log_after;
+
+static void boss_motion_publish(BossMotionMailbox *box,const BossMotionBinding *b,const float point[3])
+{
+    InterlockedIncrement(&box->sequence);
+    InterlockedExchange(&box->epoch,(LONG)b->epoch);
+    InterlockedExchange(&box->entity,(LONG)b->identity.entity);
+    InterlockedExchange(&box->unit,(LONG)b->identity.unit);
+    InterlockedExchange(&box->network,(LONG)b->identity.network);
+    InterlockedExchange(&box->index,(LONG)b->index);
+    for (unsigned a=0;a<3;++a) {LONG bits;memcpy(&bits,point+a,4);InterlockedExchange(&box->point[a],bits);}
+    InterlockedExchange64(&box->tick,(LONG64)GetTickCount64());
+    InterlockedIncrement(&box->sequence);
+}
+static bool boss_motion_sample(BossMotionMailbox *box,BossMotionSample *sample)
+{
+    const LONG seq=InterlockedCompareExchange(&box->sequence,0,0);
+    if (!seq || (seq&1)) return false;
+    sample->epoch=(uint32_t)InterlockedCompareExchange(&box->epoch,0,0);
+    sample->entity=(uint32_t)InterlockedCompareExchange(&box->entity,0,0);
+    sample->unit=(uint32_t)InterlockedCompareExchange(&box->unit,0,0);
+    sample->network=(uint32_t)InterlockedCompareExchange(&box->network,0,0);
+    sample->index=(uint32_t)InterlockedCompareExchange(&box->index,0,0);
+    for (unsigned a=0;a<3;++a) {LONG bits=InterlockedCompareExchange(&box->point[a],0,0);memcpy(sample->point+a,&bits,4);}
+    sample->tick=(ULONGLONG)InterlockedCompareExchange64(&box->tick,0,0);
+    return seq==InterlockedCompareExchange(&box->sequence,0,0) && encounter_point_valid(sample->point);
+}
+static bool motion_matches(const void *descriptors,uint32_t index)
+{
+    const void *descriptor=NULL;HfRef resource=0;uint32_t entity=0,unit=0,network=0,flags=0;
+    NativeIdentity identity;
+    return read_value(descriptors,index*sizeof descriptor,&descriptor,sizeof descriptor) &&
+        read_value(descriptor,8,&entity,4) && entity==boss.entity &&
+        read_value(descriptor,0,&resource,8) && resource==boss_resource &&
+        read_value(descriptor,12,&unit,4) && unit && unit!=UINT32_MAX &&
+        read_value(descriptor,16,&network,4) &&
+        read_value(descriptor,20,&flags,4) && (flags&1u) &&
+        native_identity(entity,boss_resource,boss.network,unit,NULL,&identity) &&
+        network==identity.network && unit_resource_name && unit_resource_name(unit)==unit_resource;
+}
+static bool boss_motion_binding(const HfMotionManager *manager,uint32_t index,BossMotionBinding *out)
+{
+    BossMotionBinding b={.manager=manager,.epoch=combat_epoch,.index=index};
+    uint32_t count=0,mapped=UINT32_MAX;int32_t parent=0;
+    if (!manager || !initialization_committed || !host_simulates_boss() ||
+        !read_value(manager,offsetof(HfMotionManager,count),&count,4) || count>65536 || index>=count ||
+        !native_index((const uint8_t *)manager+0x48A0u,boss.entity,&mapped) || mapped!=index ||
+        !read_value(manager,offsetof(HfMotionManager,descriptors),&b.descriptors,sizeof b.descriptors) ||
+        !motion_matches(b.descriptors,index) ||
+        !read_value(b.descriptors,index*sizeof(void *),&b.descriptor,sizeof b.descriptor) ||
+        !native_identity(boss.entity,boss_resource,boss.network,0,NULL,&b.identity) ||
+        !read_value(manager,offsetof(HfMotionManager,records),&b.records,sizeof b.records) ||
+        !read_value(manager,offsetof(HfMotionManager,positions),&b.positions,sizeof b.positions) || !b.positions ||
+        !read_value(manager,offsetof(HfMotionManager,sources),&b.sources,sizeof b.sources) ||
+        !read_value(b.records,index*0x84u+0x3Cu,&parent,4) || parent!=-1 ||
+        !read_value(b.records,index*0x84u,b.velocity,12) || !encounter_point_valid(b.velocity) ||
+        !read_value(b.sources,index*0x2Cu,b.source,12) || !encounter_point_valid(b.source)) return false;
+    *out=b;return true;
+}
+static bool boss_motion_same(const BossMotionBinding *a,const BossMotionBinding *b)
+{
+    return a->epoch==b->epoch && a->index==b->index && a->manager==b->manager &&
+        a->descriptors==b->descriptors && a->descriptor==b->descriptor && a->records==b->records &&
+        a->positions==b->positions && a->sources==b->sources &&
+        a->identity.entity==b->identity.entity && a->identity.unit==b->identity.unit &&
+        a->identity.network==b->identity.network && a->identity.world==b->identity.world;
+}
+static bool boss_motion_sample_matches(const BossMotionSample *s,const BossMotionBinding *b)
+{
+    const ULONGLONG now=GetTickCount64();
+    return s->epoch==b->epoch && s->entity==b->identity.entity && s->unit==b->identity.unit &&
+        s->network==b->identity.network && s->index==b->index && now>=s->tick && now-s->tick<=500;
+}
+static bool boss_motion_committed(uint32_t unit,float point[3])
+{
+    BossMotionSample sample;BossMotionBinding b;
+    if (!boss_motion_sample(&boss_motion_result,&sample) || sample.unit!=unit ||
+        !boss_motion_binding(hf_global_MotionManager(owner),sample.index,&b) ||
+        !boss_motion_sample_matches(&sample,&b)) return false;
+    memcpy(point,sample.point,12);return true;
+}
+static void boss_motion_diagnostic(const char *reason,const float actual[3],float target,ULONGLONG now)
+{
+    if (now<boss_motion_log_after) return;
+    boss_motion_log_after=now+2000;
+    api->log(owner,"[BOSS-AI] %s entity=%08x spawn_network=%u index=%u phase=%u state=%u target=%08x actual=%.2f,%.2f,%.2f requested_z=%.2f target_z=%.2f nav=%u",
+        reason,boss.entity,boss.network,boss.motion_index,boss.phase,boss.motion_state,boss.target,
+        actual[0],actual[1],actual[2],boss.hover_z,target,motion_navigation.status);
+}
+static bool boss_motion_writable(void *address,size_t size)
+{
+    MEMORY_BASIC_INFORMATION page;
+    return VirtualQuery(address,&page,sizeof page) && page.State==MEM_COMMIT && !(page.Protect&PAGE_GUARD) &&
+        (page.Protect&(PAGE_READWRITE|PAGE_WRITECOPY|PAGE_EXECUTE_READWRITE|PAGE_EXECUTE_WRITECOPY)) &&
+        (uintptr_t)address+size>=(uintptr_t)address &&
+        (uintptr_t)address+size<=(uintptr_t)page.BaseAddress+page.RegionSize;
+}
+typedef struct {bool active;BossMotionBinding binding;BossMotionSample intent;float dt;} BossMotionTick;
+static BossMotionTick boss_motion_begin(const void *manager,uint32_t index,float dt)
+{
+    BossMotionTick t={0};
+    if (!(dt>0 && dt<=.12f) || last_spell.start ||
+        (uint32_t)InterlockedCompareExchange(&hover_motion_index,0,0)!=index+1 ||
+        !boss_motion_binding(manager,index,&t.binding) ||
+        !boss_motion_sample(&boss_motion_intent,&t.intent) || !boss_motion_sample_matches(&t.intent,&t.binding) ||
+        !(t.intent.point[1]>0 && t.intent.point[1]<=8)) return t;
+    t.active=true;t.dt=dt;return t;
+}
+static void boss_motion_commit(const BossMotionTick *t,const HfMotionManager *manager,uint32_t index)
+{
+    BossMotionBinding current;float resolved[3];
+    if (!t->active || last_spell.start || !boss_motion_binding(manager,index,&current) ||
+        !boss_motion_same(&t->binding,&current) || !boss_motion_sample_matches(&t->intent,&current) ||
+        !read_value(current.positions,index*0xA4u,resolved,12) || !encounter_point_valid(resolved)) return;
+    /* Native XY is never replaced by an integrated goal or a teleport. Z is
+     * the bounded hover/phase controller, independent of horizontal casting. */
+    const float limit=t->intent.point[1]*fminf(t->dt,.1f);
+    resolved[2]=t->binding.source[2]+clampf(t->intent.point[0]-t->binding.source[2],-limit,limit);
+    uint8_t *result=(uint8_t *)current.positions+index*0xA4u;
+    uint8_t *source=(uint8_t *)current.sources+index*0x2Cu;
+    if (!boss_motion_writable(result+8,4) || !boss_motion_writable(source+8,4)) return;
+    memcpy(result+8,resolved+2,4);memcpy(source+8,resolved+2,4);
+    boss_motion_publish(&boss_motion_result,&current,resolved);
+    InterlockedExchange(&hover_position_written,1);
+}
+
+static void steer_boss(const float position[3],float dt)
+{
+    if (!encounter_point_valid(position) || !(dt>0 && dt<=.12f) || !host_simulates_boss()) return;
+    const ULONGLONG now=GetTickCount64();
+    const bool locked=boss.casting || boss.preparing_bolt || now<boss.turn_locked_until;
+    const bool recovering=now<boss.motion_recover_until;
+    const float floor=boss.has_target ? boss.hover_target[2] : boss.hover_anchor[2]-2.8f;
+    const float excursion=boss.move_sequence%2u ? 7.0f : 5.0f;
+    const float target=boss.has_target ? floor+(meteor_interlude() ? 50.0f : excursion) : floor+2.8f;
+    boss.flight_target_z=target;
+    memcpy(boss.flight_position,position,12);
+    if (locked || recovering || !boss.has_target || horizontal_range(position,boss.hover_target)<18 ||
+        horizontal_range(position,boss.hover_target)>28 || horizontal_range(position,boss.move_goal)<.7f || now<boss.blocked_until) {
+        if (!encounter_motion_goal(position,boss.hover_target,boss.hover_anchor,boss.has_target,locked,recovering,
+            now<boss.blocked_until,boss.move_sequence%2 ? -1 : 1,boss.move_goal,&boss.motion_state)) return;
+    }
+    const HfMotionManager *manager=hf_global_MotionManager(owner);
+    uint32_t index=UINT32_MAX;BossMotionBinding binding;
+    /* Re-resolve the actual entity->index map every tick. SetVelocity uses the
+     * same native map, so a moved, absent or recycled row cannot stay cached. */
+    if (!set_velocity || !manager || !native_index((const uint8_t *)manager+0x48A0u,boss.entity,&index) ||
+        !boss_motion_binding(manager,index,&binding)) {
+        boss.motion_index=UINT32_MAX;boss.hover_z=position[2];
+        InterlockedExchange(&hover_motion_index,0);
+        boss_motion_diagnostic("RECORD_UNREADY",position,target,now);return;
+    }
+    boss.motion_index=index;
+    if (last_spell.start) {
+        const float stopped[3]={0,0,0};
+        InterlockedExchange(&hover_motion_index,(LONG)index+1);set_velocity(NULL,boss.entity,stopped);return;
+    }
+    float desired[3]={0};
+    if (boss.has_target) {
+        const float gx=boss.move_goal[0]-position[0],gy=boss.move_goal[1]-position[1];
+        const float distance=fmaxf(hypotf(gx,gy),.01f),speed=clampf(distance*.65f,0,4);
+        desired[0]=gx*speed/distance;desired[1]=gy*speed/distance;
+    }
+    const float dx=boss.hover_anchor[0]-position[0],dy=boss.hover_anchor[1]-position[1],home_distance=hypotf(dx,dy);
+    if (!boss.has_target && home_distance>1.2f) {
+        const float speed=clampf(home_distance-.65f,0,4);
+        desired[0]=speed*dx/home_distance;desired[1]=speed*dy/home_distance;
+    } else if (boss.has_target && home_distance>56) {
+        const float outward=(desired[0]*-dx+desired[1]*-dy)/home_distance;
+        const float correction=fmaxf(outward,0)+clampf((home_distance-56)*.6f,0,4);
+        desired[0]+=correction*dx/home_distance;desired[1]+=correction*dy/home_distance;
+    }
+    const float speed=hypotf(desired[0],desired[1]);
+    if (speed>4) for (unsigned a=0;a<2;++a) desired[a]*=4/speed;
+    if (locked || recovering) {desired[0]=desired[1]=0;clear_motion_navigation();}
+    else motion_navigate(position,desired,dt,now);
+    BossMotionBinding after;
+    if (!boss_motion_binding(manager,index,&after) || !boss_motion_same(&binding,&after)) {
+        InterlockedExchange(&hover_motion_index,0);return;
+    }
+    const float vertical_speed=meteor_interlude() || now<familiar_return_until ? 8.0f : 1.2f;
+    boss.hover_z=position[2]+clampf(target-position[2],-vertical_speed*fminf(dt,.1f),vertical_speed*fminf(dt,.1f));
+    const float intent[3]={boss.hover_z,vertical_speed,0};boss_motion_publish(&boss_motion_intent,&after,intent);
+    LONG altitude;memcpy(&altitude,&boss.hover_z,4);InterlockedExchange(&hover_altitude,altitude);
+    InterlockedExchange(&hover_motion_index,(LONG)index+1);
+    const float glide=clampf((hypotf(desired[0],desired[1])-.3f)/2.4f,0,1),step=3.8f*fminf(dt,.1f);
+    boss.glide+=clampf(glide-boss.glide,-step,step);
+    InterlockedExchange(&visual_moving,(LONG)lroundf(1000*boss.glide));
+    bool knockback=false;
+    for (unsigned a=0;a<3;++a) knockback|=fabsf(after.velocity[a])>25;
+    if (!knockback) {
+        for (unsigned a=0;a<3;++a) desired[a]=desired[a]*.7f+after.velocity[a]*.3f;
+        if (locked || recovering) desired[0]=desired[1]=0;
+        const float smoothed=hypotf(desired[0],desired[1]);
+        if (smoothed>4) for (unsigned a=0;a<2;++a) desired[a]*=4/smoothed;
+        set_velocity(NULL,boss.entity,desired);
+    }
+    float committed[3];
+    const char *reason=!boss_motion_committed(after.identity.unit,committed) ? "POSITION_UNCOMMITTED" :
+        locked ? "HORIZONTAL_LOCK" : recovering ? "RECOVER" : !boss.has_target ? "NO_TARGET_RETURN" :
+        motion_navigation.status==NAV_PENDING ? "NAV_PENDING_NATIVE_MOVE" : "NATIVE_MOVE";
+    boss_motion_diagnostic(reason,position,target,now);
+}
