@@ -1,10 +1,10 @@
 # Patchouli Knowledge Boss
 
-《绝地潜兵 2》帕秋莉·诺蕾姬 Boss 模组的运行源码与素材工程，当前代码基线为 **0.8.11-rc.26**。
+《绝地潜兵 2》帕秋莉·诺蕾姬 Boss 模组的运行源码与素材工程，当前代码基线为 **0.8.11-rc.27**。
 
 目标环境：Windows x64、HellForge 0.5.0-beta、SDK 20、游戏 Build 25480438；源码使用 C23。
 
-rc.25用户实测发生崩溃。rc.26恢复两角色法阵被清零的原生渲染登记标志，解决LOD绘制组引用未登记网格的问题。仅修改两个unit内这一字段，保留rc.25身体法线、2厘米厚度、96号节点、判定和rc.20已通过的悬停实现。详见[修复及测试](docs/CRASH_FIX_RC26.md)。
+rc.26 用户反馈能够进入任务，但法阵仍不可见。只读现场确认法阵的动态物理把 96 号节点拖到了地下数万米。rc.27 将两角色法阵的 58 个碰撞体改用原生身体受击区域的骨骼驱动物理类型；只改类型字段，保留形状、Health、模型、法线、厚度和 rc.20 已通过的悬停实现。实际修复源码见 `assets/characters/source/circle_physics.py`，详见[修复及测试](docs/REAR_CIRCLE_FIX_RC27.md)。
 
 战斗源码保持；AI、小恶魔反复召唤和决死三项没有并入。此版本仍是待游戏复测的候选，离线结果见独立交付报告。
 
@@ -26,7 +26,7 @@ rc.25用户实测发生崩溃。rc.26恢复两角色法阵被清零的原生渲�
 | --- | --- |
 | `src/` | 模组 C 源码、头文件及源码直接嵌入的三份动画数据 |
 | `assets/characters/` | 原人物工程，以及本轮 `*_rear_circle_rc25.blend` 身体法阵工程 |
-| `assets/characters/source/` | 实际用于rc.26的法阵模型处理与原生LOD校验源码 |
+| `assets/characters/source/` | 实际用于rc.27的法阵模型处理、原生LOD校验及物理类型修复源码 |
 | `assets/materials/` | 法阵身体材质的可维护参数 |
 | `assets/models/` | 法阵、弹体、构造物等 GLB 素材 |
 | `assets/textures/` | 贴图素材 |
