@@ -22,6 +22,8 @@ static struct {
     NativeIdentity identity;
     uint32_t epoch,generation;
     void *object;
+    ULONGLONG retire;
+    bool host;
 } familiar_dead;
 static struct {
     uint32_t generation,event_entity;
@@ -61,12 +63,15 @@ static bool familiar_object_current(uint32_t unit,const void *object)
 static bool familiar_corpse_matches(uint32_t entity)
 {
     return entity && entity==familiar_corpse && familiar_dead.epoch==combat_epoch &&
-        familiar_dead.generation && familiar_dead.generation==familiar_generation_counter &&
+        familiar_dead.generation && (familiar_dead.host ? familiar_dead.generation==familiar_generation_counter :
+        familiar_dead.generation==remote_familiar_generation && familiar_dead.epoch==remote_familiar_epoch) &&
         familiar_dead.identity.entity==entity && familiar_dead.identity.unit==familiar_corpse_unit &&
         entity!=(uint32_t)familiar_entity &&
         native_identity(entity,familiar_resource,familiar_dead.identity.network,familiar_corpse_unit,
-                        familiar_dead.identity.world,NULL) && unit_from_handle(familiar_corpse_unit)==familiar_dead.object;
+                        familiar_dead.identity.world,NULL) && unit_from_handle(familiar_corpse_unit)==familiar_dead.object &&
+        unit_resource_name && unit_resource_name(familiar_corpse_unit)==familiar_unit_resource;
 }
+#include "familiar_exit.h"
 static void familiar_detach_pose(void)
 {
     InterlockedExchange(&familiar_unit,0);
@@ -95,6 +100,14 @@ static void familiar_forget_instance(void)
 }
 static void clear_familiar(bool despawn)
 {
+    familiar_remove_echo();
+    memset(&familiar_last_root,0,sizeof familiar_last_root);
+    if (despawn && familiar_dead.host && familiar_dead.retire && host_mission() &&
+        familiar_corpse_matches(familiar_corpse)) {
+        const NativeIdentity dead=familiar_dead.identity;
+        familiar_dead.retire=0;
+        remove_native_identity(&dead);
+    }
     NativeIdentity id={0};
     const bool same=familiar_life.entity && familiar_life.entity==(uint32_t)familiar_entity &&
         familiar_life.boss_id==boss.entity && familiar_world &&
@@ -102,6 +115,7 @@ static void clear_familiar(bool despawn)
         (!familiar_life.object || unit_from_handle(id.unit)==familiar_life.object) &&
         unit_resource_name && unit_resource_name(id.unit)==familiar_unit_resource;
     if (despawn && same) {
+        familiar_disable_named(id.unit);
         familiar_retiring_entity=id.entity;familiar_retiring_unit=id.unit;
         familiar_retiring_network=id.network;familiar_retiring_world=id.world;
     }

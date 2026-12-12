@@ -97,16 +97,37 @@ static void flight_progress(ULONGLONG now,float dt)
         }
     }
 }
-static bool flight_commit(const float point[3])
+/* Publish the accepted step only. A successful setter is not evidence that
+ * the scene graph changed. Check again after submission and on the next tick. */
+static bool flight_commit(const float point[3],const float before[3],bool host,ULONGLONG now)
 {
     const uint32_t unit=flight.unit,generation=flight.generation,epoch=flight.epoch;
-    void *object=familiar_life.object;
-    if (epoch!=combat_epoch || generation!=familiar_life.generation ||
-        !encounter_point_valid(point) || !familiar_object_current(unit,object)) return false;
-    if (unit_teleport_local_position) unit_teleport_local_position(unit,0,point);
-    else if (set_local_position) set_local_position(unit,0,point);
-    else return false;
-    return epoch==combat_epoch && generation==familiar_life.generation && familiar_object_current(unit,object);
+    void *object=familiar_life.object,*world=familiar_world;
+    if (epoch!=combat_epoch || generation!=familiar_life.generation || !world ||
+        !encounter_point_valid(point) || !encounter_point_valid(before) ||
+        (host && familiar_distance(before,point)>.415f) || !familiar_object_current(unit,object)) return false;
+    const BossMotionBinding key={.epoch=epoch,.index=generation,
+        .identity={familiar_resource,familiar_life.entity,unit,familiar_life.network,world}};
+    boss_motion_publish(&familiar_root_command,&key,point,before,host ? XY_READY:XY_IDLE);
+    InterlockedExchange(&familiar_root_active,1);
+    if (!familiar_apply_root(unit,object)) return false;
+    if (original_update_unit && visual_world_active(world) && familiar_world==world)
+        original_update_unit(world,object);
+    if (epoch!=combat_epoch || generation!=familiar_life.generation || !familiar_object_current(unit,object) ||
+        familiar_world!=world || (host && (!familiar_owner() || api->is_authority(owner,key.identity.entity)!=1))) return false;
+    float after[3];
+    const bool sampled=entity_position(key.identity.entity,after) && encounter_point_valid(after);
+    const float error=sampled ? familiar_distance(point,after) : -1.0f;
+    if (sampled) familiar_remember_root(after,now);
+    if (!sampled || error>.008f) ++flight.unconfirmed;
+    if (now>=flight.root_log) {
+        flight.root_log=now+2000;
+        api->log(owner,"[KOAKUMA-ROOT] host=%u gen=%u entity=%08x unit=%08x before=%.3f,%.3f,%.3f goal=%.3f,%.3f,%.3f sampled=%u actual=%.3f,%.3f,%.3f err=%.4f native=%ld rebases=%u unconfirmed=%u",
+            host,generation,key.identity.entity,unit,before[0],before[1],before[2],point[0],point[1],point[2],sampled,
+            sampled?after[0]:0,sampled?after[1]:0,sampled?after[2]:0,error,
+            (long)InterlockedExchange(&familiar_motion_updates,0),flight.rebases,flight.unconfirmed);
+    }
+    return sampled;
 }
 static void flight_remote_snapshot(const float position[3],const float goal[3],ULONGLONG now)
 {
@@ -117,8 +138,8 @@ static void flight_remote_snapshot(const float position[3],const float goal[3],U
     memcpy(flight.remote_start,interpolate ? position : goal,12);
     memcpy(flight.remote_goal,goal,12);flight.received=now;
 }
-/* The only movement writer. The network & spell tick samples the committed
- * native position. The MoveObject hook never writes a second position. */
+/* This tick alone advances movement. Both engine callbacks consume its
+ * immutable step, never a second integrated target. */
 static void tick_familiar_flight(ULONGLONG now)
 {
     if (flight.sweep.status==NAV_PENDING && !familiar_entity) {
@@ -137,13 +158,15 @@ static void tick_familiar_flight(ULONGLONG now)
             const float fraction=clampf((float)(now-flight.received)*.01f,0,1);
             float p[3];
             for (unsigned a=0;a<3;++a) p[a]=flight.remote_start[a]+(flight.remote_goal[a]-flight.remote_start[a])*fraction;
-            flight_commit(p);
+            float before[3];
+            if (!entity_position(familiar_life.entity,before) || !flight_commit(p,before,false,now))
+                InterlockedExchange(&familiar_root_active,0);
         }
         return;
     }
-    if (!familiar_owner() || api->is_authority(owner,familiar_life.entity)!=1) return;
+    if (!familiar_owner() || api->is_authority(owner,familiar_life.entity)!=1) {reset_flight();return;}
     float actual[3];
-    if (!entity_position(familiar_life.entity,actual) || !encounter_point_valid(actual)) return;
+    if (!entity_position(familiar_life.entity,actual) || !encounter_point_valid(actual)) {reset_flight();return;}
     if (!flight.initialized || flight.epoch!=combat_epoch || flight.generation!=familiar_life.generation ||
         flight.unit!=familiar_life.unit) {
         reset_flight();flight.initialized=true;flight.epoch=combat_epoch;flight.unit=familiar_life.unit;
@@ -151,10 +174,26 @@ static void tick_familiar_flight(ULONGLONG now)
         memcpy(flight.position,actual,12);
         flight.angle=atan2f(actual[1]-boss.hover_target[1],actual[0]-boss.hover_target[0]);
     }
-    const float dt=fminf(.10f,(float)(now-flight.frame)*.001f);
+    const bool expired=now<flight.frame || now-flight.frame>180;
+    const float dt=expired ? 0 : fminf(.10f,(float)(now-flight.frame)*.001f);
     flight.frame=now;
+    /* Account for engine rollback and external movement before another
+     * segment is probed. A stale clearance cannot follow a displaced root. */
+    BossMotionSample prior_root;
+    flight.observed_speed=0;
+    if (familiar_root_sample(flight.unit,familiar_life.object,&prior_root) && dt>0)
+        flight.observed_speed=fminf(4.0f,hypotf(actual[0]-prior_root.xy[0],actual[1]-prior_root.xy[1])/dt);
+    if (expired || familiar_distance(flight.position,actual)>.008f) {
+        ++flight.rebases;
+        flight.sweep=(FlightSweep){0};flight.mode=FLY_ORBIT;flight.speed=0;
+        flight.angle=atan2f(actual[1]-boss.hover_target[1],actual[0]-boss.hover_target[0]);
+        memcpy(flight.position,actual,12);flight.retry=now;
+        InterlockedExchange(&familiar_root_active,0);
+    }
     if (!boss.has_target || !encounter_point_valid(boss.hover_target)) {
-        flight.sweep.status=NAV_IDLE;flight.speed=0;flight_commit(flight.position);return;
+        flight.sweep.status=NAV_IDLE;flight.speed=0;
+        if (!flight_commit(flight.position,actual,true,now)) reset_flight();
+        return;
     }
     flight.angle=remainderf(flight.angle+dt*flight.sign*FULL_TURN/48.0f,FULL_TURN);
     FlightSweep *s=&flight.sweep;
@@ -171,5 +210,5 @@ static void tick_familiar_flight(ULONGLONG now)
             flight.speed=0;flight.retry=now+150;flight_note("unverified-hover",now);
         }
     }
-    if (!flight_commit(flight.position)) reset_flight();
+    if (!flight_commit(flight.position,actual,true,now)) reset_flight();
 }

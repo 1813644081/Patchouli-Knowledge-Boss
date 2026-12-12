@@ -48,10 +48,17 @@ typedef struct {
     unsigned mode;
     bool initialized,low_only;
     float remote_start[3],remote_goal[3];
-    ULONGLONG received;
+    ULONGLONG received,root_log;
+    unsigned rebases,unconfirmed;
+    float observed_speed;
 } FamiliarFlight;
 static FamiliarFlight flight;
-static void reset_flight(void) {memset(&flight,0,sizeof flight);}
+static volatile LONG familiar_root_active;
+static void reset_flight(void)
+{
+    InterlockedExchange(&familiar_root_active,0);
+    memset(&flight,0,sizeof flight);
+}
 static void flight_note(const char *state,ULONGLONG now)
 {
     if (flight.log_at>now) return;

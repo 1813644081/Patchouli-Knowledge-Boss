@@ -111,10 +111,9 @@ static bool familiar_receive(FamiliarSnapshot *net)
     const bool same=known && remote_familiar_generation==net->generation;
     if (known && (familiar_defeated || (!same && !encounter_sequence_after(net->generation,remote_familiar_generation)) ||
         (same && !encounter_sequence_after(net->sequence,remote_familiar_sequence)))) return false;
-    if (same && net->network && net->network<INVALID_NETWORK &&
-        familiar_network && net->network!=familiar_network) return false;
+    if (same && familiar_network && net->network!=familiar_network) return false;
     if (net->stage==3) {
-        if (same && familiar_bound()) release_corpse_hit_actors(familiar_life.unit);
+        if (same) familiar_begin_exit(GetTickCount64(),false);
         familiar_forget_instance();
         familiar_defeated=familiar_spawned=true;
         familiar_life=(CompanionLife){.generation=net->generation,.epoch=combat_epoch,.boss_id=boss.entity,

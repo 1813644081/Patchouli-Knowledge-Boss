@@ -39,6 +39,7 @@
 #define NATIVE_BOLT 274u
 #define PATCHOULI_UNIT "codex/ring_warden/unit/patchouli"
 #define KOAKUMA_UNIT "codex/ring_warden/unit/koakuma"
+#define KOAKUMA_EXIT_UNIT "codex/ring_warden/effect/koakuma_exit"
 #define SPELL_SEAL_UNIT "codex/ring_warden/effect/spell_seal"
 #define FINALE_SEAL_UNIT "codex/ring_warden/effect/finale_seal"
 #define SPELL_STONE_UNIT "codex/ring_warden/effect/spell_stone"
@@ -194,7 +195,7 @@ static const HfEntityDef familiar_definition = {
     .size=sizeof(HfEntityDef), .name="codex/ring_warden/entity/koakuma", .base=HF_ENTITY_ELEVATED_OVERSEER,
     .unit=KOAKUMA_UNIT, .copy=boss_copy_fields, .set=familiar_settings, .parts=boss_flight_parts, .title="Koakuma",
 };
-static HfRef familiar_resource, familiar_unit_resource;
+static HfRef familiar_resource, familiar_unit_resource, familiar_exit_resource;
 static volatile LONG familiar_entity, familiar_unit, familiar_heading, familiar_cast, familiar_moving;
 static ULONGLONG familiar_next_spawn, familiar_next_attack, familiar_next_spell, familiar_cast_at;
 static bool familiar_spawned;
@@ -208,6 +209,7 @@ static bool familiar_guard_removal(uint32_t entity,bool budget);
 static bool familiar_corpse_matches(uint32_t entity);
 static bool familiar_object_current(uint32_t unit,const void *object);
 static bool familiar_bound(void);
+static bool familiar_render_echo(void *world,ULONGLONG now);
 static void familiar_log_hit(uint32_t generation,uint32_t node,int32_t before);
 static int32_t familiar_restore_health;
 static ULONGLONG familiar_return_until;
@@ -1051,8 +1053,7 @@ static uint32_t activate_boss_ragdoll(uint32_t unit)
     if (!unit || !unit_from_handle || !unit_from_handle(unit) || !unit_resource_name ||
         !unit_physics_handles || !set_ragdoll_level || !can_get_resource) return 0;
     const HfRef resource=unit_resource_name(unit);
-    if ((resource!=unit_resource && resource!=familiar_unit_resource) ||
-        !can_get_resource(RAGDOLL_PROFILE_TYPE,resource)) return 0;
+    if (resource!=unit_resource || !can_get_resource(RAGDOLL_PROFILE_TYPE,resource)) return 0;
     _Alignas(16) uint8_t info[0x60] = {0};
     if (unit_physics_handles(unit, 5, info) <= 0) return 0;
     const uint32_t *handles;
@@ -1548,6 +1549,7 @@ static void toggle_unit_hit_actors(uint32_t unit, bool enabled)
 }
 
 #include "boss_motion_impl.h"
+#include "familiar_root.h"
 
 #include "motion_audit.h"
 
@@ -1585,8 +1587,10 @@ static void move_object(void *motion, uint32_t index, float dt, uint64_t r9, uin
                 memcpy((uint8_t *)manager->sources + (size_t)index*0x2Cu,center,sizeof center);
             return;
         }
-        /* Independent host sweep/client interpolation owns the familiar root. */
-        if (familiar && entity==familiar && resource==familiar_resource) return;
+        if (familiar && entity==familiar && resource==familiar_resource) {
+            familiar_motion_commit(manager,index,descriptor);
+            return;
+        }
         if (!is_small_stone_resource(resource) || !host_mission()) return;
         for (unsigned i = 0; i < SMALL_STONE_LIMIT; ++i) {
             if ((uint32_t)InterlockedCompareExchange(&small_stones[i].entity,0,0) == entity) {
@@ -1721,10 +1725,8 @@ static void sample_pose(unsigned clip, size_t joint, float time, float basis[9])
     for (unsigned i = 0; i < 9; ++i) basis[i] = from[i] + (to[i] - from[i]) * (frame - (float)first);
 }
 
-static void apply_koakuma_pose(uint32_t unit)
+static void koakuma_pose_frame(uint32_t unit,uint32_t now,uint32_t mark,float glide)
 {
-    const uint32_t mark = (uint32_t)InterlockedCompareExchange(&familiar_cast, 0, 0);
-    const uint32_t now = (uint32_t)GetTickCount64();
     const uint32_t elapsed = now - (mark & ~7u);
     const bool casting = mark && elapsed < 1150u;
     const float time = casting ? (float)elapsed / 1150.0f : (float)(now % 2333u) / 2333.0f;
@@ -1732,7 +1734,7 @@ static void apply_koakuma_pose(uint32_t unit)
     const unsigned first = (unsigned)frame;
     const unsigned second = first + (first + 1u < LOCAL_SAMPLES);
     const float blend = frame - (float)first;
-    const float moving = casting ? 0 : (float)InterlockedCompareExchange(&familiar_moving,0,0)*.001f;
+    const float moving = casting ? 0 : glide;
     for (size_t i = 0; i < KOAKUMA_JOINT_COUNT; ++i) {
         const int32_t node = (int32_t)koakuma_nodes[i];
         _Alignas(16) float rotation[4];
@@ -1768,7 +1770,11 @@ static void apply_boss_pose(void *object)
     const uint32_t unit = object_handle;
     if (!unit_from_handle || !unit_from_handle(unit)) return;
     const bool is_familiar = unit == familiar;
-    if (is_familiar && !familiar_object_current(unit,object)) return;
+    if (is_familiar) {
+        if (!familiar_object_current(unit,object)) return;
+        familiar_apply_root(unit,object);
+        if (!familiar_object_current(unit,object)) return;
+    }
     if (node_count && node_count(unit) < 100u) return;
     LONG packed = InterlockedCompareExchange(is_familiar ? &familiar_heading : &visual_heading, 0, 0);
     float heading;
@@ -1777,7 +1783,9 @@ static void apply_boss_pose(void *object)
     _Alignas(16) const float rotation[4] = {0.0f, 0.0f, sinf(0.5f * heading), cosf(0.5f * heading)};
     set_local_rotation(unit, 0, rotation);
     if (is_familiar) {
-        apply_koakuma_pose(unit);
+        koakuma_pose_frame(unit,(uint32_t)GetTickCount64(),
+            (uint32_t)InterlockedCompareExchange(&familiar_cast,0,0),
+            (float)InterlockedCompareExchange(&familiar_moving,0,0)*.001f);
         return;
     }
     const uint32_t mark = (uint32_t)InterlockedCompareExchange(&visual_cast, 0, 0);
@@ -1898,6 +1906,8 @@ static void unit_update(void *world, void *object)
     uint32_t unit=0;
     const bool have_unit=read_value(object,8,&unit,sizeof unit);
     if (have_unit && native_prop_pose(unit,world,object)) return;
+    if (original_world_animations && have_unit && unit && unit==(uint32_t)familiar_unit)
+        familiar_apply_root(unit,object);
     if (!original_world_animations) {
         if (have_unit && unit==(uint32_t)InterlockedCompareExchange(&visual_unit,0,0))
             apply_flight_root(unit);
@@ -1922,6 +1932,7 @@ static void world_animations(void *world, float dt)
             original_update_unit(world, object);
         }
     }
+    familiar_render_echo(world,GetTickCount64());
 }
 
 static void probe_pose(uint32_t unit, ULONGLONG now)
@@ -2275,6 +2286,22 @@ static void apply_damage(void *health, uint32_t target, uint32_t kind, uint32_t 
                          host_simulates_boss() && read_boss_health(&before, &maximum, &life);
     const bool direct=kind==0 || kind==1 || kind==3;
     const bool circle=tracked && direct && seal_hit_name(false,s13);
+    /* Correlate the native damage event with its point in world space.
+     * A zone/shape name alone cannot prove which part of the disc was hit.
+     * Never synthesize a hit, change its shape ID or pay additional damage. */
+    if (direct && receipt.number && (circle || (companion_hit && seal_hit_name(true,s13)))) {
+        const bool koa=companion_hit;
+        const uint32_t handle=(uint32_t)InterlockedCompareExchange(koa ? &familiar_unit : &visual_unit,0,0);
+        float center[3],p[3];
+        if (handle && node_count && (koa ? familiar_bound() && handle==familiar_life.unit :
+            native_identity(target,boss_resource,boss.network,handle,NULL,NULL)) &&
+            node_count(handle)==100 && read_bone(handle,REAR_CIRCLE_NODE_INDEX,center) &&
+            read_value(position,0,p,sizeof p) && encounter_point_valid(p)) {
+            const float dx=p[0]-center[0],dy=p[1]-center[1],dz=p[2]-center[2];
+            api->log(owner,"[SEAL-POINT] event=%u role=%s entity=%08x node=%08x delta=%.3f,%.3f,%.3f radius3d=%.3f",
+                receipt.number,koa?"koakuma":"patchouli",target,s13,dx,dy,dz,hypotf(hypotf(dx,dy),dz));
+        }
+    }
     const bool head_hit=tracked && direct && (s13==UINT32_C(0x8c5570c9) || s13==UINT32_C(0x9c81ad7d));
     const HitRegion region = tracked && !circle ? (head_hit ? HIT_HEAD : boss_hit_region(kind,position)) : HIT_TORSO;
     if (tracked && !last_spell.finishing) {
@@ -4350,9 +4377,17 @@ static void tick(HfMod *mod, float dt, void *user)
         }
     }
     tick_combat_transport(now);
-    if (combat_authority_lost) {clear_finale_blind_visual();return;}
+    if (combat_authority_lost) {
+        if (familiar_echo_unit) familiar_remove_echo();
+        clear_finale_blind_visual();return;
+    }
     tick_finale_blind(now);
     sync_constructs(now);
+    /* Keep visibility and entity removal out of the native hit callback.
+     * Do not leave a donor corpse visible for the 100 ms health poll. */
+    if (familiar_entity && familiar_life.death_confirmed && !familiar_defeated)
+        familiar_defeat(now);
+    familiar_exit_tick(now);
     tick_familiar_flight(now);
     tick_boss_hud(now);
     tick_meteor_warnings(now);
@@ -4849,6 +4884,7 @@ HF_MOD_EXPORT int hellforge_mod_init(const HfApi *hf, HfMod *mod)
     group_key = (uint32_t)(hf->resource_hash(BOSS_GROUP) >> 32);
     unit_resource = hf->resource_hash(PATCHOULI_UNIT);
     familiar_unit_resource = hf->resource_hash(KOAKUMA_UNIT);
+    familiar_exit_resource = hf->resource_hash(KOAKUMA_EXIT_UNIT);
     seal_resource = hf->resource_hash(SPELL_SEAL_UNIT);
     meteor_overhead_resource=hf->resource_hash("codex/ring_warden/effect/meteor_overhead");
     stone_resource = hf->resource_hash(SPELL_STONE_UNIT);

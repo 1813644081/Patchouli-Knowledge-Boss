@@ -8,21 +8,7 @@ static void familiar_defeat(ULONGLONG now)
     death_evidence(familiar_life.entity,NULL,"confirmed");
     familiar_life.state=COMP_DEAD;
     familiar_defeated=true;
-    if (familiar_bound()) {
-        familiar_corpse=familiar_life.entity;familiar_corpse_unit=familiar_life.unit;
-        familiar_dead.identity=(NativeIdentity){familiar_resource,familiar_corpse,familiar_corpse_unit,
-                                                familiar_network,familiar_world};
-        familiar_dead.epoch=combat_epoch;familiar_dead.generation=familiar_life.generation;
-        familiar_dead.object=familiar_life.object;
-        float burst[3];
-        if (entity_position(familiar_corpse,burst)) {
-            burst[2]+=1.6f;
-            emit_arcane_burst(burst,stone_burst_resources[FIRE],5.0f,now);
-            emit_arcane_burst(burst,moon_ring_resource,6.5f,now);
-        }
-        if (familiar_bound()) release_corpse_hit_actors(familiar_corpse_unit);
-        if (familiar_bound()) activate_boss_ragdoll(familiar_corpse_unit);
-    }
+    familiar_begin_exit(now,true);
     familiar_publish_end();
     familiar_forget_instance();
     familiar_spawned=true;
@@ -99,7 +85,10 @@ static void tick_familiar(ULONGLONG now, bool host)
         observe_familiar_health();
         if (familiar_life.death_confirmed) {familiar_defeat(now);return;}
         hp=familiar_life.health;
-    } else if (hp<=0 || life>=2) {familiar_detach_pose();return;}
+    } else if (hp<=0 || life>=2) {
+        /* Wait for this generation's authoritative terminal snapshot. */
+        familiar_detach_pose();return;
+    }
     float position[3];
     if (!familiar_bound() || !entity_position(entity,position) || !encounter_point_valid(position)) {
         familiar_missing(now,host);return;
@@ -118,11 +107,11 @@ static void tick_familiar(ULONGLONG now, bool host)
             familiar_next_spell=now+1150u;
             api->log(owner,"Koakuma stage 2: %d/%d, two counter-rotating crowns",hp,max_hp);
         }
-        if (!boss.has_target) return;
+        if (!boss.has_target) {familiar_remember_root(position,now);return;}
         net.network=familiar_network;net.generation=familiar_life.generation;
         net.heading = atan2f(position[0]-boss.hover_target[0],boss.hover_target[1]-position[1]);
         memcpy(net.position,position,sizeof position);net.stage=familiar_stage;
-        net.moving=(uint32_t)lroundf(clampf(flight.speed*.42f,0,1)*1000);
+        net.moving=(uint32_t)lroundf(clampf(flight.observed_speed*.42f,0,1)*1000);
         HfProjectileSystem *system = hf_global_ProjectileSystem(owner);
         uint8_t running;
         if (fire_projectile && read_value(system,offsetof(HfProjectileSystem,running),&running,sizeof running) && running == 1 &&
@@ -174,4 +163,5 @@ static void tick_familiar(ULONGLONG now, bool host)
     InterlockedExchange(&familiar_heading,packed);
     InterlockedExchange(&familiar_moving,(LONG)net.moving);
     InterlockedExchange(&familiar_cast,net.cast_age < 1150u ? (LONG)(((uint32_t)(now-net.cast_age)&~7u)|4u) : 0);
+    familiar_remember_root(position,now);
 }
