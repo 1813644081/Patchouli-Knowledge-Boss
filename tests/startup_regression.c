@@ -44,7 +44,8 @@ static void rows(void)
  meteor_probe_bolt=11;meteor_probe_damage=511;meteor_probe_blast=31;
  terrain_probe_bolt=12;terrain_probe_damage=512;terrain_probe_blast=32;
  motion_probe_bolt=13;motion_probe_damage=513;motion_probe_blast=33;
- for(unsigned i=0;i<3;++i)explosions[31+i].damage=511+i;
+ flight_bolt=14;flight_damage=514;flight_blast=34;
+ for(unsigned i=0;i<4;++i)explosions[31+i].damage=511+i;
  impact_rounds_ready=laser_configured=runtime_projectiles_ready=false;
 }
 int main(int argc,char **argv)
@@ -79,6 +80,9 @@ int main(int argc,char **argv)
  entities_ready(owner,HF_EVENT_ENTITIES_READY,NULL);CHECK(runtime_entities_seen && !runtime_records_ready);poll_runtime_startup(2800);CHECK(!encounter_can_begin());
  runtime_records_ready=true;runtime_retry_at=0;poll_runtime_startup(3400);CHECK(!runtime_projectiles_ready && laser_configured && !impact_rounds_ready && !encounter_can_begin());
  package_state=HF_PACKAGE_RESIDENT;poll_runtime_startup(4000);CHECK(runtime_projectiles_ready && encounter_can_begin());
+ CHECK(projectiles[14].velocity==flight_query_speed && projectiles[14].lifetime==1.05f);
+ CHECK(!damages[514].standard_damage && !damages[514].durable_damage && !damages[514].stagger);
+ CHECK(projectiles[terrain_probe_bolt].velocity==1500 && projectiles[motion_probe_bolt].velocity==1500);
  saved=writes;poll_runtime_startup(4600);CHECK(writes==saved && hook_calls==installed);
  projectiles_ready(owner,HF_EVENT_PROJECTILES_READY,NULL);CHECK(!runtime_projectiles_ready && !encounter_can_begin());poll_runtime_startup(5200);CHECK(encounter_can_begin());
  CHECK(!aborts && !unhooks);

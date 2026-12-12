@@ -106,7 +106,10 @@ static void clear_arsenal(void)
     if (host_mission() && api->share_set) encounter_share_set(owner, laser_aim_share_key, NULL, 0);
     remove_visual_unit(back_circle_unit,back_circle_resource);
     back_circle_unit=0;
-    for (unsigned i=0;i<NATIVE_PROP_COUNT;++i) retire_native_prop(i,true);
+    for (unsigned i=0;i<NATIVE_PROP_COUNT;++i) {
+        retire_native_prop(i,true);
+        forget_construct_binding(i);
+    }
     for (unsigned i=0;i<TOWER_COUNT;++i) {
         memset(&arcane_towers[i],0,sizeof arcane_towers[i]);
     }
@@ -135,16 +138,24 @@ static void enable_rear_circle_actors(uint32_t unit)
 {
     if (!actor_by_name || !enable_unit_actors || !restore_live_rear_circle(unit)) return;
     uint32_t actors[sizeof rear_circle_actor_names/sizeof rear_circle_actor_names[0]],count=0;
-    for (unsigned i=0;i<sizeof rear_circle_actor_names/sizeof rear_circle_actor_names[0];++i) {
+    const bool familiar=unit==(uint32_t)familiar_unit;
+    const unsigned expected=seal_count(familiar);
+    for (unsigned i=0;i<expected;++i) {
         const uint32_t actor=actor_by_name(unit,rear_circle_actor_names[i],NULL);
-        if (actor && actor!=UINT32_MAX) actors[count++]=actor;
+        if (!actor || actor==UINT32_MAX) continue;
+        bool duplicate=false;
+        for (unsigned j=0;j<count;++j) if (actors[j]==actor) duplicate=true;
+        if (!duplicate) actors[count++]=actor;
     }
     if (count) enable_unit_actors(actors,count,1);
     static uint32_t reported[2],reported_count[2];
     const unsigned slot=unit==(uint32_t)familiar_unit ? 1u : 0u;
-    const unsigned expected=slot ? 25u : 33u;
     if (reported[slot]!=unit || reported_count[slot]!=count) {
         api->log(owner,"%s rear-circle bone %u, native hit actors %u/%u on unit %08x",slot ? "Koakuma" : "Patchouli",REAR_CIRCLE_NODE_INDEX,count,expected,unit);
+        const HfHealth *record=api->record ? hf_record(owner,familiar ? familiar_resource : boss_resource,HfHealth) : NULL;
+        api->log(owner,"[SEAL-BODY] role=%s epoch=%u unit=%08x actors=%u/%u verified=%u",
+            familiar ? "koakuma" : "boss",combat_epoch,unit,count,expected,
+            count==expected && seal_tables_valid(record,familiar));
         reported[slot]=unit;reported_count[slot]=count;
     }
 }
@@ -171,13 +182,15 @@ static void tick_arsenal(ULONGLONG now)
     float root[3],center[3];
     if (!entity_position(boss.entity,root)) return;
     enable_rear_circle_actors(entity_unit(boss.entity));
-    /* A joiner can observe one or two frames without the host's engagement
-     * share.  Never retire host-owned constructs during that gap: doing so
-     * clears the local network binding and leaves the floating units falling
-     * under their copied Overseer physics. */
-    if (last_spell.start || remote_finale_stage ||
-        (!boss.has_target && (host_simulates_boss() || boss.entity == INVALID_ENTITY))) {
+    if (last_spell.start || remote_finale_stage || boss.entity==INVALID_ENTITY) {
         if (arsenal_start || back_circle_unit) clear_arsenal();
+        return;
+    }
+    /* No living target (e.g. reinforcement) is not an encounter teardown. */
+    if (!boss.has_target && host_simulates_boss()) {
+        if (arsenal_start) tick_native_props(now);
+        memset(laser_visible,0,sizeof laser_visible);
+        clear_inactive_lasers();
         return;
     }
     if (!arsenal_start) arsenal_start=now;
@@ -220,7 +233,7 @@ static void tick_arsenal(ULONGLONG now)
             spawn_native_prop(3+i,PROP_BOOK,emitters[i],now);
         /* Shoot from the committed carrier, not next frame's orbit goal.
          * Clients keep the goal received through ConstructPacket. */
-        if (drones[i] && native_props[3+i].pose_ready &&
+        if (drones[i] && prop_can_emit(&native_props[3+i]) &&
             entity_position((uint32_t)native_props[3+i].entity,emitters[i])) {
             memcpy(drone_positions[i],emitters[i],sizeof emitters[i]);
             drone_alive[i]=true;
@@ -280,7 +293,7 @@ static void tick_arsenal(ULONGLONG now)
                     }
                 }
             }
-            if (!has_aim || !arcane_towers[i].visual || !native_props[i].pose_ready || cycle<2000u || cycle>=12000u) continue;
+            if (!has_aim || !arcane_towers[i].visual || !prop_can_emit(&native_props[i]) || cycle<2000u || cycle>=12000u) continue;
             const float speed=(i%2 ? -.48f : .54f)*(boss.phase==4 ? 1.25f : 1.0f);
             const float angle=(float)(now-arsenal_start)*.001f*speed;
             memcpy(arcane_towers[i].muzzle,arcane_towers[i].origin,sizeof arcane_towers[i].muzzle);

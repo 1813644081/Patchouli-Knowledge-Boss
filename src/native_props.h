@@ -3,6 +3,7 @@
 enum { NATIVE_PROP_COUNT=9, PROP_TOWER=0, PROP_BOOK=1, PROP_STONE=2 };
 #include "native_prop_actor.h"
 #include "native_construct_actors.h"
+typedef enum { PROP_PENDING,PROP_BOUND,PROP_LOST,PROP_ENDED } PropState;
 typedef struct {
     volatile LONG entity;
     unsigned kind;
@@ -10,6 +11,15 @@ typedef struct {
     uint32_t unit;
     uint32_t network;
     uint32_t anchor;
+    uint32_t generation,epoch;
+    uint64_t spawn_update;
+    PropState state;
+    void *object;
+    int32_t restore_health;
+    unsigned failures;
+    ULONGLONG absent_since,retry_at,next_notice,next_guard_log,last_packet,bound_at;
+    bool removal_seen,remote,remote_hold,retiring;
+
     uint32_t retiring_entity,retiring_unit,retiring_network;
     void *world,*retiring_world;
     bool linked;
@@ -17,8 +27,14 @@ typedef struct {
     float goal[3];
     ULONGLONG deadline;
     bool initialized,killed,health_initialized,seen_alive,pose_ready;
-    _Alignas(16) uint8_t context[0x8A0];
 } NativeProp;
+/* Request data outlives the caller, including synchronous spawn/clear reentry. */
+typedef struct {
+    uint32_t serial;
+    bool busy,cancelled;
+    _Alignas(16) uint8_t input[0x58],context[0x8A0];
+} PropRequest;
+static PropRequest prop_requests[NATIVE_PROP_COUNT];
 static NativeProp native_props[NATIVE_PROP_COUNT];
 static HfRef native_prop_resources[2];
 #define PROP_ZONE(n) {HF_FIELD(Health,zone_##n##_fatal),HF_U8(0)}, \
@@ -77,6 +93,12 @@ static bool native_prop_health(uint32_t entity,int32_t *hp,uint32_t *life);
 static uint32_t enable_native_prop_actor(uint32_t unit,unsigned kind);
 
 static bool initialize_construct_health(uint32_t entity,int32_t maximum);
+static bool initialize_prop_health(NativeProp *prop,int32_t maximum);
+static bool guard_prop_removal(uint32_t entity,bool budget);
+static bool construct_observed(unsigned slot);
+static bool prop_network_valid(uint32_t network);
+static void forget_construct_binding(unsigned slot);
+static void publish_prop(unsigned slot,ULONGLONG now,bool end);
 static bool construct_spawn_event(const HfSpawnEvent *event);
 static void sync_constructs(ULONGLONG now);
 static void clear_construct_metadata(uint32_t entity);

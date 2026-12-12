@@ -196,7 +196,6 @@ static const HfEntityDef familiar_definition = {
 };
 static HfRef familiar_resource, familiar_unit_resource;
 static volatile LONG familiar_entity, familiar_unit, familiar_heading, familiar_cast, familiar_moving;
-static volatile LONG familiar_goal[3];
 static ULONGLONG familiar_next_spawn, familiar_next_attack, familiar_next_spell, familiar_cast_at;
 static bool familiar_spawned;
 static volatile LONG familiar_defeated;
@@ -367,7 +366,6 @@ static HfFn_UnitHasNode unit_has_node;
 static HfFn_UnitNode unit_node;
 static HfFn_HealthZoneOfNode zone_of_node;
 static HfFn_UnitWorldPose circle_world_pose;
-static _Thread_local uint32_t native_hit_target,native_hit_node;
 static void (*enable_unit_actors)(const uint32_t *handles, uint32_t count, int enabled);
 static HfFn_ShieldRecord shield_record;
 static HfRef phase_shield_resource;
@@ -592,6 +590,7 @@ static bool record_write_verified(uintptr_t at,const void *value,size_t size);
 static void clear_motion_navigation(void);
 #include "terrain_queries.h"
 #include "motion_navigation.h"
+#include "familiar_flight.h"
 #include "runtime_metrics.h"
 
 static bool writable_record(const void *record,size_t bytes)
@@ -958,6 +957,7 @@ static bool read_familiar_health(int32_t *health, int32_t *maximum, uint32_t *li
         !api->read(max,maximum,sizeof *maximum) && !api->read(state,life,sizeof *life);
 }
 
+#include "encounter_damage_log.h"
 static void observe_familiar_health(void)
 {
     const uint32_t entity=(uint32_t)InterlockedCompareExchange(&familiar_entity,0,0);
@@ -965,6 +965,15 @@ static void observe_familiar_health(void)
     if (!entity || entity!=familiar_life.entity || familiar_defeated || !host_simulates_boss() ||
         api->is_authority(owner,entity)!=1 || !read_familiar_health(&health,&maximum,&life) ||
         maximum!=FAMILIAR_HEALTH || (familiar_restore_health>0 && life<2 && health>0)) return;
+    watch_health(OBS_FAMILIAR,entity,health,life,0,0);
+    /* One contradictory sample is not conclusive. Recheck on a later
+     * update, or accept the matching native kill notification below. */
+    if (life>16) return;
+    if ((life>=2)!=(health<=0) && !familiar_life.native_kill) {
+        const ULONGLONG now=GetTickCount64();
+        if (!familiar_life.suspect_death) {familiar_life.suspect_death=now;return;}
+        if (now-familiar_life.suspect_death<32) return;
+    } else familiar_life.suspect_death=0;
     companion_observe(&familiar_life,health,maximum,life);
     if (familiar_life.death_confirmed) familiar_death_generation=familiar_life.generation;
 }
@@ -992,6 +1001,7 @@ static void remove_entity_unless_boss(void *world, uint32_t entity)
 {
     if (!initialization_committed || !runtime_core_ready) {remove_entity(world,entity);return;}
     if (entity && entity==(uint32_t)familiar_entity && familiar_guard_removal(entity,false)) return;
+    if (guard_prop_removal(entity,false)) return;
     if (entity == boss.entity && entity != INVALID_ENTITY &&
         api->game_state(owner) == HF_STATE_MISSION && !last_spell.finishing &&
         host_simulates_boss() && matches_boss(entity)) return;
@@ -1001,14 +1011,12 @@ static void remove_entity_unless_boss(void *world, uint32_t entity)
 static void budget_despawn(void *budget, uint32_t entry)
 {
     uint32_t count, entity;
-    if (boss.entity != INVALID_ENTITY && host_mission() &&
-        read_value(budget, 0x1664, &count, sizeof count) && count <= 4096u && entry < count &&
-        read_value(budget, 0x1690 + 16u * entry, &entity, sizeof entity) &&
-        entity == boss.entity && matches_boss(entity)) return;
-    if ((uint32_t)familiar_entity && host_mission() &&
+    if (initialization_committed && runtime_core_ready && host_mission() &&
         read_value(budget,0x1664,&count,4) && count<=4096u && entry<count &&
-        read_value(budget,0x1690+16u*entry,&entity,4) && entity==(uint32_t)familiar_entity) {
-        if (familiar_guard_removal(entity,true)) return;
+        read_value(budget,0x1690+16u*entry,&entity,4)) {
+        if (boss.entity!=INVALID_ENTITY && entity==boss.entity && matches_boss(entity)) return;
+        if (entity && entity==(uint32_t)familiar_entity && familiar_guard_removal(entity,true)) return;
+        if (guard_prop_removal(entity,true)) return;
     }
     original_budget_despawn(budget, entry);
 }
@@ -1577,27 +1585,8 @@ static void move_object(void *motion, uint32_t index, float dt, uint64_t r9, uin
                 memcpy((uint8_t *)manager->sources + (size_t)index*0x2Cu,center,sizeof center);
             return;
         }
-        if (familiar && entity == familiar && resource == familiar_resource) {
-            uint32_t current_unit=0;
-            if (!read_value(descriptor,12,&current_unit,4) || !current_unit ||
-                !familiar_object_current(current_unit,unit_from_handle(current_unit))) return;
-            int32_t parent;
-            float goal[3], previous[3];
-            LONG packed[3];
-            for (unsigned axis=0; axis<3; ++axis) packed[axis]=InterlockedCompareExchange(&familiar_goal[axis],0,0);
-            memcpy(goal,packed,sizeof goal);
-            void *motion_source = (uint8_t *)manager->sources + (size_t)index*0x2Cu;
-            if (packed[2] && read_value(motion_source,0,previous,sizeof previous) && fabsf(goal[2]-previous[2])<28.0f &&
-                read_value(manager->records,(size_t)index*0x84u+0x3Cu,&parent,sizeof parent) && parent == -1) {
-                const float distance=horizontal_range(goal,previous);
-                const float step=fminf(1.40f*dt,distance)/fmaxf(.01f,distance);
-                const float next[3] = {previous[0]+(goal[0]-previous[0])*step,previous[1]+(goal[1]-previous[1])*step,
-                    previous[2]+clampf(goal[2]-previous[2],-4.0f*dt,4.0f*dt)};
-                memcpy(result,next,sizeof next);
-                memcpy(motion_source,next,sizeof next);
-            }
-            return;
-        }
+        /* Independent host sweep/client interpolation owns the familiar root. */
+        if (familiar && entity==familiar && resource==familiar_resource) return;
         if (!is_small_stone_resource(resource) || !host_mission()) return;
         for (unsigned i = 0; i < SMALL_STONE_LIMIT; ++i) {
             if ((uint32_t)InterlockedCompareExchange(&small_stones[i].entity,0,0) == entity) {
@@ -2271,21 +2260,25 @@ static void apply_damage(void *health, uint32_t target, uint32_t kind, uint32_t 
         original_apply_damage(health,target,kind,element,dealer,attacker,creditor,amount,s9,s10,position,s12,s13,s14,s15,s16,s17,s18,s19);
         return;
     }
+    /* ConsumeDamageEvent resolves the queued hit name into argument 13.
+     * InitHitInfo's source +0x1c is a handle, not this hash. A thread-local
+     * last hit can also belong to another shot by the time this queue drains. */
+    __attribute__((cleanup(end_receipt))) DamageReceipt receipt=begin_receipt(target,kind,element,dealer,attacker,amount,s13);
     const bool companion_hit=target && target==(uint32_t)familiar_entity && !familiar_defeated;
     if (companion_hit) observe_familiar_health();
     const uint32_t hit_generation=companion_hit ? familiar_life.generation : 0;
-    const uint32_t companion_node=companion_hit && kind==0 && target==native_hit_target ? native_hit_node : 0;
+    const uint32_t companion_node=companion_hit && (kind==0 || kind==1 || kind==3) ? s13 : 0;
     const int32_t companion_before=companion_hit ? familiar_life.health : 0;
     int32_t before = 0, hp = 0, maximum = 0;
     uint32_t life = 0;
     const bool tracked = (amount > 0 || amount == -1) && target == boss.entity && target != INVALID_ENTITY &&
                          host_simulates_boss() && read_boss_health(&before, &maximum, &life);
-    const bool circle=target==native_hit_target && native_hit_node==REAR_CIRCLE_NODE_HASH;
-    const bool head_hit=target==native_hit_target && native_hit_node==UINT32_C(0x8c5570c9);
-    native_hit_target=native_hit_node=0;
+    const bool direct=kind==0 || kind==1 || kind==3;
+    const bool circle=tracked && direct && seal_hit_name(false,s13);
+    const bool head_hit=tracked && direct && (s13==UINT32_C(0x8c5570c9) || s13==UINT32_C(0x9c81ad7d));
     const HitRegion region = tracked && !circle ? (head_hit ? HIT_HEAD : boss_hit_region(kind,position)) : HIT_TORSO;
     if (tracked && !last_spell.finishing) {
-        if (last_spell.start || meteor_interlude()) {audit.decision="invulnerable";return;}
+        if (last_spell.start || meteor_interlude()) {receipt.decision=audit.decision="invulnerable";return;}
         if (!life) tune_party(&before, &maximum);
         amount = scale_impact(amount,impact_multiplier(region));
         if (life==0 && before>0 && amount<0 && !familiar_defeated && boss.phase<3) amount=before-maximum*48/100;
@@ -2297,11 +2290,15 @@ static void apply_damage(void *health, uint32_t target, uint32_t kind, uint32_t 
                              .hit_offset={NAN,NAN,NAN},.direction={0,0,-1}};
             read_value(position, 0, hit.hit_offset, sizeof hit.hit_offset);
             read_value(s12, 0, hit.direction, sizeof hit.direction);
-            if (begin_last_spell(hit, GetTickCount64())) {audit.decision="begin-finale";return;}
+            if (begin_last_spell(hit, GetTickCount64())) {receipt.decision=audit.decision="begin-finale";return;}
         }
     }
+    const uint32_t outer=applying_entity;
+    applying_entity=target;
     original_apply_damage(health, target, kind, element, dealer, attacker, creditor, amount, s9, s10,
                           position, s12, s13, s14, s15, s16, s17, s18, s19);
+    applying_entity=outer;
+    end_receipt(&receipt);receipt.number=0;
     if (companion_hit && target==(uint32_t)familiar_entity && hit_generation==familiar_life.generation) {
         observe_familiar_health();
         if (companion_node) familiar_log_hit(hit_generation,companion_node,companion_before);
@@ -2309,11 +2306,12 @@ static void apply_damage(void *health, uint32_t target, uint32_t kind, uint32_t 
     if (!tracked || target != boss.entity || !read_boss_health(&hp, &maximum, &life) || life >= 2 || hp >= before) return;
     const ULONGLONG now = GetTickCount64();
     signal_hit(now);
-    if (!(boss.logged_hit_bands & region)) {
-        boss.logged_hit_bands |= region;
+    const unsigned log_band=circle ? 8u : (unsigned)region;
+    if (!(boss.logged_hit_bands & log_band)) {
+        boss.logged_hit_bands |= log_band;
         static const char *const zones[] = {[HIT_TORSO]="torso",[HIT_LIMB]="limb",[HIT_HEAD]="head"};
-        api->log(owner,"Boss %s hit x%.2f (armor %u) accepted, HP %d -> %d",zones[region],
-                 impact_multiplier(region)*.01f,hit_armor(region),before,hp);
+        api->log(owner,"Boss %s hit x%.2f (armor %u) accepted, HP %d -> %d",circle ? "seal" : zones[region],
+                 impact_multiplier(region)*.01f,circle ? ARMOR_MAGIC_CIRCLE : hit_armor(region),before,hp);
     }
     step_phase(hp, maximum, now);
 }
@@ -2321,6 +2319,7 @@ static void apply_damage(void *health, uint32_t target, uint32_t kind, uint32_t 
 static bool consume_collision_query(uint32_t type,const float *position)
 {
     if (terrain_probe_blast && type==terrain_probe_blast) {terrain_query_contact(position);return true;}
+    if (flight_blast && type==flight_blast) {flight_contact(position);return true;}
     if (motion_probe_blast && type==motion_probe_blast) {motion_probe_contact(position);return true;}
     return false;
 }
@@ -2354,11 +2353,17 @@ static HfFn_InitHitInfo native_hit_original;
 static void trace_native_hit(uint64_t context, void *hit, uint32_t kind, uint32_t arg,
                                      uint64_t s5, void *source, uint64_t s7)
 {
-    native_hit_target=native_hit_node=0;
-    native_hit_original(context, hit, kind, arg, s5, source, s7);
-    if (initialization_committed && runtime_core_ready && kind==0) {
-        read_value(hit,0x20,&native_hit_target,sizeof native_hit_target);
-        read_value(source,0x1C,&native_hit_node,sizeof native_hit_node);
+    native_hit_original(context,hit,kind,arg,s5,source,s7);
+    if (!initialization_committed || !runtime_core_ready || !hit || kind!=0 || !combat_epoch) return;
+    uint32_t target=0,zone_id=0;
+    if (!read_value(hit,0x20,&target,4) || (target!=boss.entity && target!=(uint32_t)familiar_entity) ||
+        !read_value(hit,0x7c,&zone_id,4) || !seal_hit_name(target!=boss.entity,zone_id)) return;
+    static _Thread_local ULONGLONG next[2];
+    const unsigned slot=target==boss.entity ? OBS_BOSS : OBS_FAMILIAR;
+    const ULONGLONG now=GetTickCount64();
+    if (now>=next[slot]) {
+        next[slot]=now+350u;
+        api->log(owner,"[HIT-ZONE] stage=contact entity=%08x seal=1 zone_id=%08x",target,zone_id);
     }
 }
 
@@ -4140,8 +4145,12 @@ static void killed(HfMod *mod, const HfKillEvent *event, void *user)
     if (event->victim && event->victim == (uint32_t)familiar_entity) {
         /* Kill notifications carry no generation. Only the current Health
          * record may latch this death, even if a numeric ID was recycled. */
-        if (!event->info.update || event->info.update>=familiar_life.spawn_update)
+        if ((!event->info.update || event->info.update>=familiar_life.spawn_update) && familiar_bound()) {
+            death_evidence(event->victim,event,"notification");
+            familiar_life.native_kill=true;
             observe_familiar_health();
+            familiar_life.native_kill=false;
+        }
         return;
     }
     if (event->victim == boss.entity && boss.entity != INVALID_ENTITY) {
@@ -4149,7 +4158,7 @@ static void killed(HfMod *mod, const HfKillEvent *event, void *user)
         return;
     }
     for (unsigned i=0;i<NATIVE_PROP_COUNT;++i)
-        if (event->victim && event->victim==(uint32_t)native_props[i].entity) {native_props[i].killed=true;return;}
+        if (event->victim && event->victim==(uint32_t)native_props[i].entity) {observe_prop_kill(i,event);return;}
     for (unsigned i = 0; i < SMALL_STONE_LIMIT; ++i)
         if ((uint32_t)small_stones[i].entity == event->victim && event->victim) {
             float center[3];
@@ -4168,6 +4177,7 @@ static void mission_end(HfMod *mod, const HfStateEvent *event, void *user)
     (void)user;
     for (unsigned i=0;i<32;++i) if (construct_network[i].entity) clear_construct_metadata(construct_network[i].entity);
     damage_audit_rpc_count=damage_audit_apply_count=0;
+    memset(observed_hp,0,sizeof observed_hp);
     tick_entrances(0,true);
     update_bolt_meshes(true);
     clear_arsenal();
@@ -4343,6 +4353,7 @@ static void tick(HfMod *mod, float dt, void *user)
     if (combat_authority_lost) {clear_finale_blind_visual();return;}
     tick_finale_blind(now);
     sync_constructs(now);
+    tick_familiar_flight(now);
     tick_boss_hud(now);
     tick_meteor_warnings(now);
     if (boss.entity!=INVALID_ENTITY && (boss.music_active || boss.has_target || last_spell.start))
@@ -4783,7 +4794,7 @@ static void verify_core_projectiles(HfMod *mod,HfEvent event,void *user)
     if (!initialization_committed) return;
     runtime_projectiles_ready=false;
     const uint32_t rounds[]={hand_bolt,spell_bolts[0],spell_bolts[1],spell_bolts[2],spell_bolts[3],spell_bolts[4],spell_bolts[5],
-        laser_bolt,impact_bolts[0],impact_bolts[1],meteor_probe_bolt,terrain_probe_bolt,motion_probe_bolt};
+        laser_bolt,impact_bolts[0],impact_bolts[1],meteor_probe_bolt,terrain_probe_bolt,motion_probe_bolt,flight_bolt};
     for (unsigned i=0;i<sizeof rounds/sizeof rounds[0];++i) {
         HfProjectileSettings settings;HfDamageInfo damage;
         if (!rounds[i] || !read_value((void *)api->projectile_row(rounds[i]),0,&settings,sizeof settings) || settings.type!=rounds[i] ||
@@ -4791,7 +4802,7 @@ static void verify_core_projectiles(HfMod *mod,HfEvent event,void *user)
             api->log(mod,"[INIT] required private projectile/damage row missing at slot %u",i);return;
         }
     }
-    if (!prepare_terrain_query() || !prepare_motion_query() || !prepare_meteor_probe()) {
+    if (!prepare_terrain_query() || !prepare_motion_query() || !prepare_flight_query() || !prepare_meteor_probe()) {
         api->log(mod,"[INIT] harmless native query settings/link/writeback unavailable");return;
     }
     configure_laser();prepare_impact_rounds();
@@ -4895,7 +4906,7 @@ HF_MOD_EXPORT int hellforge_mod_init(const HfApi *hf, HfMod *mod)
     if (hf_on_entities_ready(mod, entities_ready, NULL)) goto init_failed;
     if (!register_attack_content(hf, mod) || !register_finale_blast(hf, mod)) goto init_failed;
     if (!register_impact_rounds(hf, mod)) goto init_failed;
-    if (!register_meteor_probe(hf,mod) || !register_terrain_query(hf,mod) || !register_motion_query(hf,mod)) goto init_failed;
+    if (!register_meteor_probe(hf,mod) || !register_terrain_query(hf,mod) || !register_motion_query(hf,mod) || !register_flight_query(hf,mod)) goto init_failed;
     else if (hf_on_explosion(mod, moon_impact, NULL, 0)) hf->log(mod, "Boss moon visual impact listener unavailable");
     if (hf_on_weapon(mod,local_weapon_changed,NULL,0)) goto init_failed;
     register_damage_audit(mod);

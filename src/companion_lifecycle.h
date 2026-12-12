@@ -12,6 +12,8 @@ typedef struct {
     uint32_t epoch,generation,boss_id;
     uint64_t spawn_update,absent_since,removal_requested;
     uint32_t hit_groups;
+    uint64_t suspect_death;
+    bool native_kill;
     void *object;
     uint32_t entity,network,unit,life;
     int32_t health,maximum;

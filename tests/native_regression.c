@@ -132,16 +132,16 @@ static void *fixture_private_record(HfMod *mod,HfRef resource,const char *name,u
     return NULL;
 }
 static bool fixture_bad_zone;
+#include "zone_directory.h"
 static void *fixture_zone(uint64_t unused,void *record,uint32_t node)
 {
-    (void)unused;
-    const size_t slot=node==UINT32_C(0x37ef0820) ? 1 : 0;
-    return (uint8_t *)record+HEALTH_ZONE_FIRST+slot*HEALTH_ZONE_STRIDE+(fixture_bad_zone ? 1u : 0u);
+    return (uint8_t *)lookup_directory(record,node)+(fixture_bad_zone ? 1u : 0u);
 }
 static void reset_fixture_health(void)
 {
     for (unsigned i=0;i<5;++i) {
         memset(fixture_health[i],0,sizeof(HfHealth));
+        if (i<2) body_directory(fixture_health[i]);
         for (unsigned z=0;z<=HEALTH_ZONE_COUNT;++z) {
             const uint32_t receiver=INHERITED_HIT_RECEIVER;
             const size_t offset=z ? HEALTH_RECEIVER_FIRST+(z-1)*HEALTH_ZONE_STRIDE : HEALTH_RECEIVER_DEFAULT;
@@ -191,7 +191,12 @@ static void test_private_records(HfApi *mock)
     reset_fixture_health();prepare_combat_records(owner,HF_EVENT_ENTITIES_READY,NULL);assert(runtime_records_ready);
     for (unsigned i=0;i<2;++i) {
         assert(fixture_health[i]->armor==ARMOR_HEAD);
-        const uintptr_t circle=(uintptr_t)fixture_health[i]+HEALTH_ZONE_FIRST+37u*HEALTH_ZONE_STRIDE;
+        const uintptr_t circle=(uintptr_t)fixture_health[i]+HEALTH_ZONE_FIRST+27u*HEALTH_ZONE_STRIDE;
+        assert((uintptr_t)lookup_directory(fixture_health[i],REAR_CIRCLE_NODE_HASH)==circle);
+        assert(seal_tables_valid(fixture_health[i],i==1));
+        assert((uintptr_t)lookup_directory(fixture_health[i],rear_circle_actor_names[i ? 24 : 32])==circle+0x228);
+        assert((uintptr_t)lookup_directory(fixture_health[i],0x8c5570c9u)==zone_address(fixture_health[i],0));
+        assert((uintptr_t)lookup_directory(fixture_health[i],0x37ef0820u)==zone_address(fixture_health[i],1));
         assert(record_bytes_match(circle+0xD8,&(uint32_t){ARMOR_MAGIC_CIRCLE},4));
         assert(record_bytes_match(circle+0xF8,&(float){.5f},4));
         assert(record_bytes_match(circle+0x1C8,&(uint32_t){REAR_CIRCLE_NODE_HASH},4));
@@ -363,6 +368,7 @@ static void test_finale_timeline(void)
 }
 
 #include "prop_pose_regression.h"
+#include "prop33.h"
 #include "rear_circle_regression.h"
 
 int main(void)
@@ -405,7 +411,7 @@ int main(void)
     prop->linked=prop->initialized=prop->health_initialized=true;
     prop->deadline=900;prop->health=250;
     construct_network[0].entity=42;construct_network[0].network=77;
-    construct_network[0].authority=true;
+    construct_network[0].authority=true;construct_network[0].kind=PROP_STONE;
     retire_native_prop(3,false);
     assert(!prop->entity && !prop->unit && !prop->anchor && !prop->visual);
     assert(!prop->linked && !prop->initialized && !prop->health_initialized);
@@ -633,6 +639,7 @@ int main(void)
     VirtualFree(first,0,MEM_RELEASE);VirtualFree(second,0,MEM_RELEASE);
     test_prop_pose();
     test_rear_circle();
+    test_prop33();
     puts("PASS: private component alias/read-only/write/readback/node-map refusal and donor preservation; native objective relocation/identity/generation/completion; prop retirement/world-motion/parent/network; movement; overhead; companion death/recovery; wire replay/host/epoch/malformed/termination; late-join dedup/tombstones; clock/latency; rolling 60-message budget; host-change suspension; complete direct-hook rollback; terrain; retired world; visual ownership/performance counters; finale exact layer counts/common corridor/real trajectory warning coverage/native-slot completion/source identity/lateness/end-window");
     return 0;
 }

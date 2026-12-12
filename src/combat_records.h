@@ -45,19 +45,7 @@ static bool set_health_armor(HfHealth *health,uint32_t body,uint32_t head,const 
     }
     return true;
 }
-static bool configure_rear_circle(HfHealth *health)
-{
-    uint8_t zone[HEALTH_ZONE_STRIDE];
-    const uintptr_t at=(uintptr_t)health+HEALTH_ZONE_FIRST+37u*HEALTH_ZONE_STRIDE;
-    if (!health || api->read(at,zone,sizeof zone)) return false;
-    memset(zone+0x1C8,0,24*sizeof(uint32_t));
-    const uint32_t node=REAR_CIRCLE_NODE_HASH,armor=ARMOR_MAGIC_CIRCLE;
-    const int32_t hp=INT32_MAX;const float ratio=.5f;
-    memcpy(zone+0x1C8,&node,4);memcpy(zone+0xD8,&armor,4);
-    memcpy(zone+0xE8,&hp,4);memcpy(zone+0xF8,&ratio,4);
-    zone[0xF3]=zone[0xF4]=zone[0x154]=0;
-    return record_write_verified(at,zone,sizeof zone);
-}
+#include "seal_health.h"
 static bool configure_prop_health(HfHealth *health)
 {
     if (!health) return false;
@@ -160,7 +148,7 @@ static void prepare_combat_records(HfMod *mod,HfEvent event,void *user)
             if (!record_write_verified((uintptr_t)&behavior[i]->behavior_id,&inactive,sizeof inactive) ||
                 !set_boss_hit_receivers(health[i],(uintptr_t)donors[0],&receivers[i]) ||
                 !set_health_armor(health[i],ARMOR_TORSO,ARMOR_HEAD,i ? "Koakuma" : "Patchouli") ||
-                !configure_rear_circle(health[i])) goto write_failed;
+                !configure_rear_circle(health[i],i==1)) goto write_failed;
         } else if (!configure_prop_health(health[i]) ||
             !set_health_armor(health[i],i==2 ? ARMOR_SMALL_STONE : 0,0,"construct")) goto write_failed;
     }

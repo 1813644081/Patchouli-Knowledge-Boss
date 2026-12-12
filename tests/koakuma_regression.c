@@ -4,11 +4,12 @@
 #undef main
 static unsigned requests,ordinary,budgeted,enabled,refresh,visible,hidden,write_count;
 static void *manager32=mission;
+#include "flight33.h"
 static uintptr_t global32(HfMod *mod,const char *name)
-{return !strcmp(name,"EntityManager") ? (uintptr_t)&manager32 : global(mod,name);}
+{if (!strcmp(name,"ProjectileSystem")) return (uintptr_t)&pool33ptr;return !strcmp(name,"EntityManager") ? (uintptr_t)&manager32 : global(mod,name);}
 static uint32_t state,network_id,actor_base;
-static uint8_t hp_ext[0x1c],budget_bytes[0x1700];
-static void *health_desc[1];
+static uint8_t hp_ext[2*0x1c],budget_bytes[0x1700];
+static void *health_desc[2];
 static HfHealth zones;
 static bool entity_gone,unit_gone,fail_request,wrong_zone,reject_hp,late_head,aborted;
 static int companion_authority;
@@ -20,11 +21,11 @@ static int authority32(HfMod *m,uint32_t e) {return e==43 ? companion_authority 
 static uint32_t resolve32(HfMod *m,uint32_t net) {return net==network_id && !entity_gone ? 43 : INVALID_ENTITY;}
 static void *record32(HfMod *m,HfRef e,const char *name,uint32_t layout,uint32_t bytes)
 {return e==familiar_resource && bytes==sizeof zones ? &zones : NULL;}
+#include "zone_directory.h"
 static void *zone32(uint64_t unused,void *record,uint32_t node)
 {
     if (wrong_zone && node==0x8c5570c9u) return NULL;
-    unsigned z=node==REAR_CIRCLE_NODE_HASH ? 37 : node==0x8c5570c9u ? 1 : 2;
-    return (uint8_t *)record+HEALTH_ZONE_FIRST+z*HEALTH_ZONE_STRIDE;
+    return lookup_directory(record,node);
 }
 static uint32_t actor32(uint32_t u,uint32_t name,uint32_t *index)
 {
@@ -54,6 +55,7 @@ static uint32_t count32(uint32_t u) {return 100;}
 static void pos32(uint32_t u,int32_t n,const float *v) {CHECK(u==91 || u==92);memcpy(actual[u-90],v,12);}
 static int write32(uintptr_t addr,const void *p,size_t n)
 {
+    if (addr>=(uintptr_t)&zones && addr+n<=(uintptr_t)&zones+sizeof zones) {memcpy((void *)addr,p,n);return 0;}
     CHECK(addr==(uintptr_t)(health_records+0x14) && n==4);++write_count;
     if (reject_hp) return 1;
     memcpy((void *)addr,p,n);return 0;
@@ -81,21 +83,32 @@ static void prepare32(void)
     stub.global=global32;stub.game_state=game_state32;stub.is_authority=authority32;stub.record=record32;stub.write=write32;
     stub.entity_of_network=resolve32;static const HfApi *ptr=&stub;owner=(HfMod *)&ptr;api=&stub;
     runtime_records_ready=runtime_projectiles_ready=true;
+    pool_prepare33();
     entity_gone=unit_gone=fail_request=wrong_zone=reject_hp=late_head=aborted=false;
     ordinary=budgeted=enabled=refresh=visible=hidden=write_count=requests=0;
     state=HF_STATE_MISSION;companion_authority=1;network_id=78;actor_base=1000;
     node_count=count32;unit_resource_name=unit_type32;describe_entity=desc32;unit_from_handle=object32;
     set_local_scale=scale32;set_local_position=pos32;can_get_resource=available32;
     unit_physics_handles=physics32;actor_by_name=actor32;zone_of_node=zone32;enable_unit_actors=enable32;
+    memset(&zones,0,sizeof zones);body_directory(&zones);
+    CHECK(configure_rear_circle(&zones,true));
     request_entity_spawn=request32;remove_entity=remove32;original_budget_despawn=budget32;
     encounter_over=false;boss.phase=3;boss.network=77;
     clear_familiar(false);familiar_resource=0xABC;familiar_unit_resource=0xDEF;
     memcpy(descriptors[1],&familiar_resource,8);memcpy(descriptors[1]+16,&network_id,4);
     memset(hp_ext,0,sizeof hp_ext);memcpy(hp_ext+0x14,&(uint32_t){FAMILIAR_HEALTH},4);
-    health_desc[0]=descriptors[1];health.descriptors=health_desc;health.ext=hp_ext;hp32(FAMILIAR_HEALTH,0);
+    health_desc[0]=descriptors[1];health_desc[1]=descriptors[0];health.descriptors=health_desc;health.ext=hp_ext;hp32(FAMILIAR_HEALTH,0);
     memcpy(budget_bytes+0x1664,&(uint32_t){1},4);memcpy(budget_bytes+0x1690,&(uint32_t){43},4);
 }
-static void next32(unsigned dt) {fixture_time+=dt;tick_familiar(fixture_time,true);}
+static void next32(unsigned dt)
+{
+    fixture_time+=dt;
+    /* A completed clear-path sample may be consumed on the next call. */
+    const bool pending=familiar_entity==0;
+    tick_familiar(fixture_time,true);
+    if (pending && !familiar_entity && flight.sweep.status==NAV_PENDING)
+        tick_familiar(fixture_time,true);
+}
 static void guard32(void)
 {
     prepare32();fail_request=true;next32(1);CHECK(requests==1 && !familiar_entity);
@@ -180,4 +193,6 @@ static void remote32(void)
     #undef RECEIVE
     puts("PASS: remote late resolve, protocol/epoch/generation/sequence rejection, terminal state, no client spawns");
 }
-int main(void) {guard32();loss32();recover32();remote32();return 0;}
+#include "damage33.h"
+#include "route33.h"
+int main(void) {guard32();loss32();recover32();remote32();test_damage33();test_boss_seal33();test_route33();return 0;}

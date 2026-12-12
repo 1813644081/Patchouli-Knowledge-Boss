@@ -31,20 +31,31 @@ static void familiar_enable_body(uint32_t unit,ULONGLONG now)
     if (now<familiar_actor_check || !actor_by_name || !enable_unit_actors || !zone_of_node || !api->record) return;
     const HfHealth *health=hf_record(owner,familiar_resource,HfHealth);
     if (!health || !rear_circle_unit_valid(unit)) return;
-    unsigned found[K_GROUPS]={0},count=0,defaults=0,invalid=0;
+    unsigned found[K_GROUPS]={0},count=0,defaults=0,invalid=0,bad_seal=0;
+    uint32_t first_bad=0;
     uint32_t ids[sizeof koakuma_actors/sizeof *koakuma_actors];
     for (unsigned i=0;i<sizeof ids/sizeof *ids;++i) {
         const uint32_t handle=actor_by_name(unit,koakuma_actors[i].actor,NULL);
         const unsigned group=koakuma_actors[i].group;
-        if (handle==UINT32_MAX) continue;
+        if (!handle || handle==UINT32_MAX) continue;
         bool duplicate=false;
         for (unsigned j=0;j<count;++j) if (ids[j]==handle) duplicate=true;
         if (duplicate) continue;
         const uintptr_t zone=(uintptr_t)zone_of_node(0,(void *)health,koakuma_actors[i].node);
-        const bool body_default=zone==(uintptr_t)health+0x40u && group!=K_HEAD && group!=K_CIRCLE;
-        if (body_default) ++defaults;
-        else if (!health_zone_address(health,zone) ||
-            (group==K_CIRCLE)!=(zone==(uintptr_t)health+HEALTH_ZONE_FIRST+37u*HEALTH_ZONE_STRIDE)) ++invalid;
+        const bool seal=group==K_CIRCLE;
+        const bool body_default=zone==(uintptr_t)health+0x40u && group!=K_HEAD && !seal;
+        bool valid=health_zone_address(health,zone);
+        if (seal) {
+            const uint32_t actor=koakuma_actors[i].actor;
+            const uintptr_t shape=(uintptr_t)zone_of_node(0,(void *)health,actor);
+            valid=seal_zone_valid(health,zone,true,REAR_CIRCLE_NODE_HASH) &&
+                  seal_zone_valid(health,shape,true,actor);
+        } else if (body_default) {++defaults;valid=true;}
+        else if (valid) {
+            uint32_t id=0;
+            valid=read_value((const void *)zone,SEAL_ID,&id,4) && !seal_hit_name(true,id);
+        }
+        if (!valid) {if (!invalid) first_bad=koakuma_actors[i].actor; ++invalid;bad_seal+=seal;}
         ids[count++]=handle;++found[group];
     }
     if (!familiar_bound() || unit!=familiar_life.unit) return;
@@ -52,9 +63,9 @@ static void familiar_enable_body(uint32_t unit,ULONGLONG now)
     const bool ready=count==sizeof ids/sizeof *ids && !invalid && restore_live_rear_circle(unit);
     if (!ready) enable_rear_circle_actors(unit);
     if (!familiar_actor_check || ready!=familiar_actors_ready || (!ready && now>=familiar_invalid_log)) {
-        api->log(owner,"[KOAKUMA-BODY] gen=%u entity=%08x unit=%08x actors=%u/56 head=%u torso=%u arms=%u/%u legs=%u/%u seal=%u/25 aux=%u default_zone=%u invalid_zone=%u ready=%u",
+        api->log(owner,"[KOAKUMA-BODY] gen=%u entity=%08x unit=%08x actors=%u/56 head=%u torso=%u arms=%u/%u legs=%u/%u seal=%u/25 aux=%u default_zone=%u invalid_zone=%u ready=%u invalid_seal=%u first_bad_actor=%08x",
             familiar_life.generation,familiar_life.entity,unit,count,found[K_HEAD],found[K_TORSO],found[K_ARM_A],
-            found[K_ARM_B],found[K_LEG_A],found[K_LEG_B],found[K_CIRCLE],found[K_AUX],defaults,invalid,ready);
+            found[K_ARM_B],found[K_LEG_A],found[K_LEG_B],found[K_CIRCLE],found[K_AUX],defaults,invalid,ready,bad_seal,first_bad);
         if (!ready) familiar_invalid_log=now+5000;
     }
     familiar_actors_ready=ready;
@@ -68,7 +79,7 @@ static void familiar_log_hit(uint32_t generation,uint32_t node,int32_t before)
     static const char *const names[K_GROUPS]={"head","torso","arm-a","arm-b","leg-a","leg-b","seal","aux"};
     if (!generation || generation!=familiar_life.generation || !familiar_generation_current() ||
         before<=0 || !familiar_life.health_valid || familiar_life.health>=before) return;
-    for (unsigned i=0;i<sizeof koakuma_actors/sizeof *koakuma_actors;++i) if (koakuma_actors[i].node==node) {
+    for (unsigned i=0;i<sizeof koakuma_actors/sizeof *koakuma_actors;++i) if (koakuma_actors[i].node==node || koakuma_actors[i].actor==node) {
         const unsigned group=koakuma_actors[i].group;
         if (familiar_life.hit_groups&(1u<<group)) return;
         familiar_life.hit_groups|=1u<<group;

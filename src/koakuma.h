@@ -5,6 +5,7 @@ static void familiar_defeat(ULONGLONG now)
 {
     if (familiar_defeated || !familiar_owner() || !familiar_generation_current() ||
         familiar_death_generation!=familiar_life.generation || !familiar_life.death_confirmed) return;
+    death_evidence(familiar_life.entity,NULL,"confirmed");
     familiar_life.state=COMP_DEAD;
     familiar_defeated=true;
     if (familiar_bound()) {
@@ -120,18 +121,8 @@ static void tick_familiar(ULONGLONG now, bool host)
         if (!boss.has_target) return;
         net.network=familiar_network;net.generation=familiar_life.generation;
         net.heading = atan2f(position[0]-boss.hover_target[0],boss.hover_target[1]-position[1]);
-        const float altitude = boss.hover_target[2]+11.5f+1.5f*sinf((float)(now%16500u)*FULL_TURN/16500.0f);
-        const float angle = (float)(now%48000u)*FULL_TURN/48000.0f;
-        const float goal[3] = {boss.hover_target[0]+16.0f*cosf(angle),boss.hover_target[1]+16.0f*sinf(angle),altitude};
-        memcpy(net.position,goal,sizeof goal);net.stage=familiar_stage;
-        net.moving=(uint32_t)lroundf(clampf(horizontal_range(position,goal)*.42f,0,1)*1000);
-        LONG bits[3];
-        memcpy(bits,goal,sizeof bits);
-        for (unsigned axis=0; axis<3; ++axis) InterlockedExchange(&familiar_goal[axis],bits[axis]);
-        /* Koakuma is an independent unit with no motion record: teleport her to
-         * the goal each tick so stage 2 cannot drop her through the world. */
-        if (unit_teleport_local_position) unit_teleport_local_position(unit,0,goal);
-        else if (set_local_position) set_local_position(unit,0,goal);
+        memcpy(net.position,position,sizeof position);net.stage=familiar_stage;
+        net.moving=(uint32_t)lroundf(clampf(flight.speed*.42f,0,1)*1000);
         HfProjectileSystem *system = hf_global_ProjectileSystem(owner);
         uint8_t running;
         if (fire_projectile && read_value(system,offsetof(HfProjectileSystem,running),&running,sizeof running) && running == 1 &&
@@ -169,19 +160,14 @@ static void tick_familiar(ULONGLONG now, bool host)
         if (api->share_set && net.network && net.network<INVALID_NETWORK && now>=familiar_next_share &&
             familiar_generation_current() && familiar_life.generation==net.generation && !familiar_life.death_confirmed) {
             net.sequence=++familiar_sequence;
-            encounter_share_set(owner,familiar_share_key,&net,sizeof net);
-            familiar_next_share = now + 100u;
+            const int failed=encounter_share_set(owner,familiar_share_key,&net,sizeof net);
+            familiar_next_share=now+100u;
+            if (failed) flight_note("share-failed",now);
         }
     }
     if (!host) {
         familiar_stage=net.stage;
-        for (unsigned axis=0;axis<3;++axis) {LONG bits;memcpy(&bits,&net.position[axis],4);InterlockedExchange(&familiar_goal[axis],bits);}
-        if (set_local_position) {
-            float smooth[3];
-            const float distance=hypotf(horizontal_range(position,net.position),position[2]-net.position[2]);
-            for (unsigned axis=0;axis<3;++axis) smooth[axis]=distance>20 ? net.position[axis] : position[axis]+(net.position[axis]-position[axis])*.25f;
-            set_local_position(unit,0,smooth);
-        }
+        flight_remote_snapshot(position,net.position,now);
     }
     LONG packed;
     memcpy(&packed,&net.heading,sizeof packed);

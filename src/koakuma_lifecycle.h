@@ -10,7 +10,7 @@ static void *familiar_retiring_world;
 static uint32_t remote_familiar_sequence,remote_familiar_generation,remote_familiar_epoch;
 static bool remote_familiar_received;
 static uint32_t remote_pending_generation,remote_pending_epoch;
-enum {FAMILIAR_PROTOCOL=3};
+enum {FAMILIAR_PROTOCOL=4};
 typedef struct {
     float heading;
     uint32_t cast_age,moving,network,stage,protocol,boss_network,sequence;
@@ -72,7 +72,7 @@ static void familiar_detach_pose(void)
     InterlockedExchange(&familiar_unit,0);
     InterlockedExchange(&familiar_cast,0);
     InterlockedExchange(&familiar_moving,0);
-    for (unsigned a=0;a<3;++a) InterlockedExchange(&familiar_goal[a],0);
+    reset_flight();
     familiar_actors_ready=false;familiar_actor_check=0;
 }
 static void familiar_clear_entrance(void)
@@ -205,6 +205,7 @@ static void familiar_spawn_event(const HfSpawnEvent *event)
                !familiar_life.spawn_update && familiar_life.state==COMP_SPAWNING)
         familiar_life.spawn_update=event->info.update;
 }
+#include "familiar_route.h"
 static void summon_familiar(ULONGLONG now)
 {
     if (familiar_request.generation || familiar_entity || familiar_spawned || familiar_defeated ||
@@ -215,11 +216,12 @@ static void summon_familiar(ULONGLONG now)
     void *world=boss_world();
     if (!visual_world_active(world)) return;
     familiar_retiring_entity=familiar_retiring_unit=familiar_retiring_network=0;familiar_retiring_world=NULL;
+    float start[3];
+    if (!familiar_site(now,start) || !familiar_owner() || boss_world()!=world) return;
     if (!++familiar_generation_counter) ++familiar_generation_counter;
     const uint32_t gen=familiar_generation_counter;
     familiar_life=(CompanionLife){.state=COMP_SPAWNING,.epoch=combat_epoch,.generation=gen,.boss_id=boss.entity};
     familiar_next_spawn=now+1500;
-    const float start[3]={boss.hover_target[0]+11*cosf(boss.heading),boss.hover_target[1]+11*sinf(boss.heading),boss.hover_target[2]+9.0f};
     const float pose[16]={1,0,0,0,0,1,0,0,0,0,1,0,start[0],start[1],start[2],1};
     memset(&familiar_request,0,sizeof familiar_request);familiar_request.generation=gen;
     uint8_t *spawn=familiar_request.input;spawn[0]=1;
