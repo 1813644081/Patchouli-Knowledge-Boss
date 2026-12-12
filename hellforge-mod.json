@@ -2,8 +2,8 @@
   "format": 1,
   "id": "codex.illuminate-ring-warden",
   "name": "帕秋莉·诺蕾姬 / Patchouli Knowledge",
-  "version": "0.8.11-rc.31",
-  "description": "帕秋莉 Boss rc.31 修复水平移动输入，背后法阵改用带自发光的实体表面。保留阶段升降、悬停、碰撞和攻击设计。游戏表现待实测。",
+  "version": "0.8.11-rc.32",
+  "description": "帕秋莉 Boss rc.32 修复第四项小恶魔异常回收、恢复召唤、全身判定及联机旧状态。保留 rc.31 移动、法阵和悬停。待实机测试。",
   "gameplay": true,
   "code": {
     "dll": "ring_warden.dll",

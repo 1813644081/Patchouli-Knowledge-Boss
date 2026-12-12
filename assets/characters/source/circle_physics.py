@@ -55,6 +55,25 @@ def validate(blob,expected):
             'type_word_offsets':[a+4 for _,a,_ in found]}
 
 
+def repair_koakuma_head(block):
+    """The old head cloned the dynamic seal profile. Preserve the capsule."""
+    if len(block)!=2736 or struct.unpack_from('<III',block)!=(0x9ee59dd7,DYNAMIC_TYPE,0x8c5570c9):
+        raise ValueError('Unexpected Koakuma head actor')
+    result=bytearray(block)
+    struct.pack_into('<I',result,4,KEYFRAMED_TYPE)
+    return result
+
+def validate_koakuma(blob):
+    parts=actor_ranges(blob)
+    if len(parts)!=56:raise ValueError('Koakuma actor count')
+    rows=[struct.unpack_from('<III',blob,a) for a,b in parts]
+    if len({r[0] for r in rows})!=56 or any(r[1]!=KEYFRAMED_TYPE for r in rows):
+        raise ValueError('Koakuma requires 56 distinct keyframed actors')
+    if rows[-1]!=(0x9ee59dd7,KEYFRAMED_TYPE,0x8c5570c9):
+        raise ValueError('Koakuma head identity')
+    validate(blob,25)
+    return len(rows)
+
 def validate_scope(before,after,expected):
     """Independent byte comparison: only 4-byte type words may differ."""
     if len(before)!=len(after): raise ValueError('Physics resource size changed')

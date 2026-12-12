@@ -68,11 +68,19 @@ static void test_rear_circle(void)
     /* Optional name APIs missing: exact 100-node private asset is still valid. */
     unit_has_node=NULL;unit_node=NULL;assert(rear_circle_visibility(123,true));
     /* Koakuma uses the same node, retaining all 25 native circle actors. */
-    boss.entity=INVALID_ENTITY;familiar_entity=42;familiar_unit=123;familiar_life=(CompanionLife){.entity=42,.network=77};
+    const bool prior_end=encounter_over,prior_loss=combat_authority_lost;
+    encounter_over=combat_authority_lost=false;
+    boss.entity=41;familiar_entity=42;familiar_unit=123;familiar_world=world;
+    familiar_life=(CompanionLife){.entity=42,.network=77,.unit=123,.object=fixture_unit_object,
+        .boss_id=41,.epoch=combat_epoch,.generation=1,.state=COMP_LIVE};
     memcpy(fixture_descriptor,&familiar_resource,8);circle_unit_resource=familiar_unit_resource;circle_actor_limit=25;
+    ++familiar_life.epoch;assert(!restore_live_rear_circle(123));--familiar_life.epoch;
+    familiar_life.object=NULL;assert(!restore_live_rear_circle(123));familiar_life.object=fixture_unit_object;
     enable_rear_circle_actors(123);assert(circle_enabled_actors==91 && circle_scale==1);
     circle_health(0,2);assert(!restore_live_rear_circle(123));activate_boss_ragdoll(123);assert(circle_scale<.001f);
     circle_health(500,0);assert(restore_live_rear_circle(123) && circle_scale==1);
+    familiar_entity=familiar_unit=0;familiar_world=NULL;familiar_life=(CompanionLife){0};
+    encounter_over=prior_end;combat_authority_lost=prior_loss;boss.entity=INVALID_ENTITY;
     assert(writes==writes_before);api=saved;owner=saved_owner;
     puts("PASS rear circles: node 96 pose/visibility; 33/25 actors; restore on live identity, hide on death; stale network/object/epoch/world cleanup refused; 99/101-node and wrong-name assets refused; no Health writes");
 }

@@ -1,0 +1,61 @@
+/* Names and scene nodes from the private Koakuma Physics and Unit.
+ * Only immutable names are stored. Engine actor handles are per instance. */
+enum {K_HEAD,K_TORSO,K_ARM_A,K_ARM_B,K_LEG_A,K_LEG_B,K_CIRCLE,K_AUX,K_GROUPS};
+static const struct {uint32_t actor,node;unsigned group;} koakuma_actors[]={
+    {0xA3D491D1u,0xBCCF91E5u,K_AUX}, /* node 27 */
+    {0x70F8A04Bu,0x1620B2CEu,K_ARM_B}, /* node 73 */
+    {0x41EAD984u,0x31E34DACu,K_ARM_B}, /* node 74 */
+    {0x4D5EA652u,0xE2A4806Eu,K_ARM_A}, /* node 56 */
+    {0x80C29B0Eu,0x03752C98u,K_ARM_A}, /* node 57 */
+    {0x2432ADFFu,0x1CA2CD66u,K_ARM_A}, /* node 58 */
+    {0xE07DA4FDu,0x227D089Du,K_LEG_B}, /* node 42 */
+    {0x052DD807u,0x3AC8154Au,K_LEG_B}, /* node 43 */
+    {0x6E7BA67Cu,0x176677A1u,K_LEG_B}, /* node 44 */
+    {0x9D972E0Fu,0x21F90105u,K_LEG_A}, /* node 32 */
+    {0x453367B0u,0x8FD2DFECu,K_LEG_A}, /* node 33 */
+    {0xB7C6A1BDu,0x00299BFBu,K_LEG_A}, /* node 34 */
+    {0xB9AD45F9u,0x1620B2CEu,K_ARM_B}, /* node 73 */
+    {0xEF9F15A7u,0x31E34DACu,K_ARM_B}, /* node 74 */
+    {0xBBE34FE1u,0xE2A4806Eu,K_ARM_A}, /* node 56 */
+    {0x4EB6D074u,0x03752C98u,K_ARM_A}, /* node 57 */
+    {0x8DE24F59u,0x1CA2CD66u,K_ARM_A}, /* node 58 */
+    {0x981D9E0Bu,0x227D089Du,K_LEG_B}, /* node 42 */
+    {0x0DC727F3u,0x3AC8154Au,K_LEG_B}, /* node 43 */
+    {0x096BED59u,0x176677A1u,K_LEG_B}, /* node 44 */
+    {0xDBA7048Du,0x21F90105u,K_LEG_A}, /* node 32 */
+    {0xE4101DB3u,0x8FD2DFECu,K_LEG_A}, /* node 33 */
+    {0x3E732594u,0x00299BFBu,K_LEG_A}, /* node 34 */
+    {0x1C6FB424u,0x37EF0820u,K_TORSO}, /* node 53 */
+    {0xF8516946u,0x4B9E7B38u,K_TORSO}, /* node 52 */
+    {0x6ABB4949u,0xD496621Au,K_TORSO}, /* node 31 */
+    {0x2FA870E5u,0x37EF0820u,K_TORSO}, /* node 53 */
+    {0xA3E171BBu,0x4B9E7B38u,K_TORSO}, /* node 52 */
+    {0x863A365Cu,0xD496621Au,K_TORSO}, /* node 31 */
+    {0x4E862C65u,0x37EF0820u,K_TORSO}, /* node 53 */
+    {0xDFF05C17u,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0x392FD922u,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0x5AF0753Du,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0x8A4B1B54u,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0x45790CABu,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0xDFE14747u,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0xEF00F30Bu,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0xA0AD1444u,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0x93BDD6A2u,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0xC3187CB8u,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0x592DBFEBu,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0x940363F3u,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0x53BB7AC2u,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0xD73E72D0u,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0x90C5608Du,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0xDF4BE9D1u,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0xC33DFDDEu,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0xF6EFCE3Au,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0xEEA1AF27u,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0x25EBC82Au,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0x264892CAu,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0xBD591D5Eu,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0x056A9C46u,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0xBA1CD09Bu,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0x6346B9C5u,0x51863B04u,K_CIRCLE}, /* node 96 */
+    {0x9EE59DD7u,0x8C5570C9u,K_HEAD}, /* node 88 */
+};

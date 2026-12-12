@@ -69,10 +69,7 @@ static bool combat_check_authority(const HfSession *session)
         next_flight_share=familiar_next_share=next_arsenal_share=meteor_next_share=next_hud_update=0;
         if (last_finale_shared_stage) share_finale(last_finale_shared_stage);
         republish_finale_blind();
-        if (familiar_defeated) {
-            const FamiliarSnapshot ended={.protocol=2,.boss_network=boss.network,.stage=3,.sequence=++familiar_sequence};
-            encounter_share_set(owner,familiar_share_key,&ended,sizeof ended);
-        }
+        if (familiar_defeated) familiar_publish_end();
         for (unsigned i=0;i<2;++i) if (regular_moons[i].count && regular_moons[i].due>GetTickCount64()) {
             const MoonPacket positions=pack_moons(&regular_moons[i]);
             const MoonTime timeline={regular_moons[i].serial,(uint32_t)regular_moons[i].due};

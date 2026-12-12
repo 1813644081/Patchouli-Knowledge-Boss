@@ -204,7 +204,12 @@ static uint32_t familiar_stage;
 static uint32_t familiar_circle;
 static uint32_t familiar_corpse, familiar_corpse_unit;
 static CompanionLife familiar_life;
-static volatile LONG familiar_death_entity;
+static uint32_t familiar_death_generation;
+static bool familiar_guard_removal(uint32_t entity,bool budget);
+static bool familiar_corpse_matches(uint32_t entity);
+static bool familiar_object_current(uint32_t unit,const void *object);
+static bool familiar_bound(void);
+static void familiar_log_hit(uint32_t generation,uint32_t node,int32_t before);
 static int32_t familiar_restore_health;
 static ULONGLONG familiar_return_until;
 static HfRef entrance_pillar_resource;
@@ -927,15 +932,19 @@ static bool familiar_health_addresses(uintptr_t *health, uintptr_t *maximum, uin
     const HfHealthManager *manager = hf_global_HealthManager(owner);
     uint32_t count, index;
     const void *records, *ext, *descriptors=NULL, *descriptor=NULL;
-    uint32_t stored=0;HfRef resource=0;
-    if (!(entity && manager && native_index((const uint8_t *)manager+0x1030u,entity,&index) &&
+    uint32_t stored=0,unit=0,network=0;HfRef resource=0;
+    if (!(entity && entity==familiar_life.entity && familiar_life.epoch==combat_epoch &&
+        familiar_life.boss_id==boss.entity && manager && native_index((const uint8_t *)manager+0x1030u,entity,&index) &&
         read_value(manager,offsetof(HfHealthManager,count),&count,sizeof count) && index < count &&
         read_value(manager,offsetof(HfHealthManager,records),&records,sizeof records) &&
         read_value(manager,offsetof(HfHealthManager,ext),&ext,sizeof ext) && records && ext &&
         read_value(manager,offsetof(HfHealthManager,descriptors),&descriptors,sizeof descriptors) &&
         read_value(descriptors,index*sizeof descriptor,&descriptor,sizeof descriptor) &&
         read_value(descriptor,0,&resource,sizeof resource) && resource==familiar_resource &&
-        read_value(descriptor,8,&stored,sizeof stored) && stored==entity)) return false;
+        read_value(descriptor,8,&stored,sizeof stored) && stored==entity &&
+        read_value(descriptor,12,&unit,4) && unit && unit==familiar_life.unit &&
+        read_value(descriptor,16,&network,4) && network==familiar_life.network &&
+        familiar_bound())) return false;
     *health=(uintptr_t)records+(size_t)index*0x1b8u+0x14u;
     *life=(uintptr_t)records+(size_t)index*0x1b8u+0x19cu;
     *maximum=(uintptr_t)ext+(size_t)index*0x1cu+0x14u;
@@ -953,10 +962,11 @@ static void observe_familiar_health(void)
 {
     const uint32_t entity=(uint32_t)InterlockedCompareExchange(&familiar_entity,0,0);
     int32_t health,maximum;uint32_t life;
-    if (!entity || entity!=familiar_life.entity || familiar_defeated ||
-        !read_familiar_health(&health,&maximum,&life)) return;
+    if (!entity || entity!=familiar_life.entity || familiar_defeated || !host_simulates_boss() ||
+        api->is_authority(owner,entity)!=1 || !read_familiar_health(&health,&maximum,&life) ||
+        maximum!=FAMILIAR_HEALTH || (familiar_restore_health>0 && life<2 && health>0)) return;
     companion_observe(&familiar_life,health,maximum,life);
-    if (familiar_life.death_confirmed) InterlockedExchange(&familiar_death_entity,(LONG)entity);
+    if (familiar_life.death_confirmed) familiar_death_generation=familiar_life.generation;
 }
 
 static bool meteor_interlude(void)
@@ -981,12 +991,7 @@ static bool host_simulates_boss(void)
 static void remove_entity_unless_boss(void *world, uint32_t entity)
 {
     if (!initialization_committed || !runtime_core_ready) {remove_entity(world,entity);return;}
-    if (entity && entity==(uint32_t)familiar_entity && !familiar_defeated) {
-        observe_familiar_health();familiar_life.removed=true;
-        api->log(owner,"[KOAKUMA-REMOVE] entity=%08x network=%u unit=%08x hp=%d/%d life=%u confirmed=%u authority=%d",
-            entity,familiar_life.network,familiar_life.unit,familiar_life.health,familiar_life.maximum,
-            familiar_life.life,familiar_life.death_confirmed,api->is_authority(owner,entity));
-    }
+    if (entity && entity==(uint32_t)familiar_entity && familiar_guard_removal(entity,false)) return;
     if (entity == boss.entity && entity != INVALID_ENTITY &&
         api->game_state(owner) == HF_STATE_MISSION && !last_spell.finishing &&
         host_simulates_boss() && matches_boss(entity)) return;
@@ -1003,8 +1008,7 @@ static void budget_despawn(void *budget, uint32_t entry)
     if ((uint32_t)familiar_entity && host_mission() &&
         read_value(budget,0x1664,&count,4) && count<=4096u && entry<count &&
         read_value(budget,0x1690+16u*entry,&entity,4) && entity==(uint32_t)familiar_entity) {
-        int32_t hp,maximum;uint32_t life;
-        if (read_familiar_health(&hp,&maximum,&life) && hp>0 && life==0) return;
+        if (familiar_guard_removal(entity,true)) return;
     }
     original_budget_despawn(budget, entry);
 }
@@ -1574,6 +1578,9 @@ static void move_object(void *motion, uint32_t index, float dt, uint64_t r9, uin
             return;
         }
         if (familiar && entity == familiar && resource == familiar_resource) {
+            uint32_t current_unit=0;
+            if (!read_value(descriptor,12,&current_unit,4) || !current_unit ||
+                !familiar_object_current(current_unit,unit_from_handle(current_unit))) return;
             int32_t parent;
             float goal[3], previous[3];
             LONG packed[3];
@@ -1772,6 +1779,7 @@ static void apply_boss_pose(void *object)
     const uint32_t unit = object_handle;
     if (!unit_from_handle || !unit_from_handle(unit)) return;
     const bool is_familiar = unit == familiar;
+    if (is_familiar && !familiar_object_current(unit,object)) return;
     if (node_count && node_count(unit) < 100u) return;
     LONG packed = InterlockedCompareExchange(is_familiar ? &familiar_heading : &visual_heading, 0, 0);
     float heading;
@@ -1918,6 +1926,7 @@ static void world_animations(void *world, float dt)
         const uint32_t unit = (uint32_t)*slots[i];
         void *object = unit && unit_from_handle ? unit_from_handle(unit) : NULL;
         void *unit_world = NULL;
+        if (i && !familiar_object_current(unit,object)) continue;
         if (world && original_update_unit && read_value(object, 0x18, &unit_world, sizeof unit_world) && unit_world == world) {
             if (i == 0) apply_flight_root(unit);
             apply_boss_pose(object);
@@ -2223,7 +2232,7 @@ static void block_shield_damage(HfMod *mod, HfDamagePreEvent *event, void *user)
     (void)user;
     if (event->cancel) return;
     if ((corpse_entity && event->damage.target==corpse_entity && entity_unit(corpse_entity)==corpse_unit) ||
-        (familiar_corpse && event->damage.target==familiar_corpse && entity_unit(familiar_corpse)==familiar_corpse_unit)) {
+        familiar_corpse_matches(event->damage.target)) {
         event->cancel = 1;
         return;
     }
@@ -2264,6 +2273,9 @@ static void apply_damage(void *health, uint32_t target, uint32_t kind, uint32_t 
     }
     const bool companion_hit=target && target==(uint32_t)familiar_entity && !familiar_defeated;
     if (companion_hit) observe_familiar_health();
+    const uint32_t hit_generation=companion_hit ? familiar_life.generation : 0;
+    const uint32_t companion_node=companion_hit && kind==0 && target==native_hit_target ? native_hit_node : 0;
+    const int32_t companion_before=companion_hit ? familiar_life.health : 0;
     int32_t before = 0, hp = 0, maximum = 0;
     uint32_t life = 0;
     const bool tracked = (amount > 0 || amount == -1) && target == boss.entity && target != INVALID_ENTITY &&
@@ -2290,7 +2302,10 @@ static void apply_damage(void *health, uint32_t target, uint32_t kind, uint32_t 
     }
     original_apply_damage(health, target, kind, element, dealer, attacker, creditor, amount, s9, s10,
                           position, s12, s13, s14, s15, s16, s17, s18, s19);
-    if (companion_hit) observe_familiar_health();
+    if (companion_hit && target==(uint32_t)familiar_entity && hit_generation==familiar_life.generation) {
+        observe_familiar_health();
+        if (companion_node) familiar_log_hit(hit_generation,companion_node,companion_before);
+    }
     if (!tracked || target != boss.entity || !read_boss_health(&hp, &maximum, &life) || life >= 2 || hp >= before) return;
     const ULONGLONG now = GetTickCount64();
     signal_hit(now);
@@ -4086,10 +4101,7 @@ static void spawned(HfMod *mod, const HfSpawnEvent *event, void *user)
     if (event->resource == defense_rocket && event->entity != INVALID_ENTITY) assassination.rocket=event->entity;
 #endif
     if (event->resource == familiar_resource && event->entity && event->entity != INVALID_ENTITY) {
-        InterlockedExchange(&familiar_entity,(LONG)event->entity);
-        familiar_network=event->network;
-        familiar_life=(CompanionLife){.entity=event->entity,.network=event->network};
-        entrances[1]=(EntranceEffect){.entity=event->entity,.start=GetTickCount64()};
+        familiar_spawn_event(event);
         return;
     }
     if (event->resource == HF_ENTITY_MONOLITH && !monolith_anchor_ready) {
@@ -4126,8 +4138,10 @@ static void killed(HfMod *mod, const HfKillEvent *event, void *user)
     probe_kill(event);
 #endif
     if (event->victim && event->victim == (uint32_t)familiar_entity) {
-        familiar_life.death_confirmed=true;
-        InterlockedExchange(&familiar_death_entity,(LONG)event->victim);
+        /* Kill notifications carry no generation. Only the current Health
+         * record may latch this death, even if a numeric ID was recycled. */
+        if (!event->info.update || event->info.update>=familiar_life.spawn_update)
+            observe_familiar_health();
         return;
     }
     if (event->victim == boss.entity && boss.entity != INVALID_ENTITY) {
@@ -4437,7 +4451,7 @@ static void tick(HfMod *mod, float dt, void *user)
         sync_arsenal(now);
         tick_arsenal(now);
         if (active_small_stones) tick_small_stones(now);
-        if (boss.has_target && !remote_finale_stage) tick_familiar(now,false);
+        if (!remote_finale_stage) tick_familiar(now,false);
         return;
     }
     if (!life) tune_party(&health, &maximum);
@@ -4453,6 +4467,7 @@ static void tick(HfMod *mod, float dt, void *user)
     if (api->share_set && boss.shared_music_phase != music_phase &&
         encounter_share_set(owner, engagement_share_key, &music_phase, sizeof music_phase) == 0)
         boss.shared_music_phase = music_phase;
+    if (!boss.has_target && familiar_entity) tick_familiar(now,true);
     if (boss.has_target) {
         boss.chase_until = 0;
         if (!previously_engaged) {

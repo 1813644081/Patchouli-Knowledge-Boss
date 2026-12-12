@@ -4,14 +4,22 @@
 #include <stdint.h>
 /* A vanished unit is not proof of a kill. Preserve the last confirmed HP for
  * recovery, and latch native death evidence before component removal. */
+typedef enum {
+    COMP_IDLE,COMP_SPAWNING,COMP_LIVE,COMP_MISSING,COMP_REMOVED,COMP_WAIT,COMP_DEAD,COMP_ENDED
+} CompanionState;
 typedef struct {
+    CompanionState state;
+    uint32_t epoch,generation,boss_id;
+    uint64_t spawn_update,absent_since,removal_requested;
+    uint32_t hit_groups;
+    void *object;
     uint32_t entity,network,unit,life;
     int32_t health,maximum;
     bool seen_alive,health_valid,death_confirmed,removed;
 } CompanionLife;
 static inline void companion_observe(CompanionLife *state,int32_t health,int32_t maximum,uint32_t life)
 {
-    if (maximum<=0 || health>maximum || life>16) return;
+    if (state->death_confirmed || maximum<=0 || health>maximum || life>16) return;
     const bool was_alive=state->seen_alive;
     state->health=health;state->maximum=maximum;state->life=life;state->health_valid=true;
     if (health>0 && life<2) state->seen_alive=true;
