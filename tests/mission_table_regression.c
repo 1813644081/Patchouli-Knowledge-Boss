@@ -38,9 +38,18 @@ static uintptr_t global(HfMod *mod,const char *name)
 {(void)mod;return !strcmp(name,"EntityManager") ? (uintptr_t)&state_cell : 0;}
 static uint64_t resource_hash(const char *name)
 {uint64_t h=UINT64_C(14695981039346656037);for(;*name;++name)h=(h^(uint8_t)*name)*UINT64_C(1099511628211);return h;}
+#define ACTION_KEY UINT32_C(0x5fec058a)
+static bool missing_label;
+static uint32_t test_action_id(void)
+{return (uint32_t)(resource_hash("codex/ring_warden/objective/kill_patchouli#text")>>32)^3u;}
 static const uint8_t *text(uint32_t id)
 {
     static const uint8_t locate[]="Locate Harvester",kill[]="Eliminate Harvester",summary[]="Destroy all Harvester in area",ordinary[]="Other mission";
+    if (id==test_action_id()) return missing_label ? NULL : (const uint8_t *)"击杀帕秋莉";
+    if (id==ACTION_KEY || id==103) return (const uint8_t *)"解决猎杀器";
+    if (id==104) return (const uint8_t *)"找到目标的位置";
+    if (id==105) return (const uint8_t *)"找到并消灭猎杀器";
+    if (id==106) return (const uint8_t *)"解决猎杀器之外的威胁";
     return id==100 ? locate : id==101 ? kill : id==102 ? summary : ordinary;
 }
 static uint32_t *spawn(uint32_t *out,uint64_t resource,void *data) {(void)resource;(void)data;return out;}
@@ -65,6 +74,7 @@ static void table_fixture(void)
         if(i==4)for(unsigned n=1;n<32;++n){put(op(i)+0x38+n*8,0x20000+n);put(op(i)+0x3c+n*8,0x3f800000);}
     }
     assassination_template_row=21;assassination_entry_row=62;assassination_map_row=145;
+    assassination_board_icon=UINT64_C(0x4f84e3fdd9337a38);
     assassination_title=987;assassination_icon=UINT64_C(0x123456789);assassination_delta=0;assassination_delta_table=0;assassination_published_at=0;
     assassination_row=UINT32_MAX;assassination_installed=false;assassination_records_ready=true;assassination_publication_fault=false;
     assassination_text_original=text;assassination_spawn_original=spawn;assassination_native_spawn_original=native_spawn;
@@ -102,6 +112,7 @@ static void installation(void)
     table_fixture();put(row(21)+0x40,0xBAD);assert(!assassination_install_table() && !written);
     table_fixture();memcpy(rows,row(0),sizeof rows);for(unsigned i=0;i<5;++i)memcpy(lists[i],op(i)+0x38,256);
     assert(assassination_install_table() && assassination_row==62);
+    assert(!memcmp(row(62)+0x378,&assassination_board_icon,8));
     assert(get(row(62)+12)==10 && get(row(62)+16)==10 && get(row(62)+8)==4);
     assert(get(row(62)+0x40)==assassination_stamp_id && get(row(62)+0x50)==1 && get(row(62)+0x54)==1);
     for(unsigned i=0;i<162;++i)if(i!=62)assert(!memcmp(rows[i],row(i),0x380));
@@ -199,6 +210,119 @@ static uint8_t availability(const uint8_t *r,uint32_t a,uint32_t b,uint32_t c,ui
 {(void)r;(void)a;(void)b;(void)c;(void)d;return 0;}
 static uint8_t eligibility(void *ctx,uint32_t a,uint32_t b,uint32_t c,const uint8_t *r,uint32_t faction,uint32_t level,uint8_t kind,void *map)
 {(void)ctx;(void)a;(void)b;(void)c;(void)r;return faction==4 && level==10 && kind==1 && map!=NULL;}
+/* The fixture uses the real three rendering adapters with small SDK stand-ins.
+ * The production character, registry and hunt completion code are unchanged. */
+static uint32_t ui_game_state=HF_STATE_SHIP,shown_label;
+static unsigned ready_mask,ui_slots,ui_refresh,native_sprites,native_images,native_bases;
+static HfRef last_frame,slot_texture;
+static uint32_t fake_ui_state(HfMod *mod) {(void)mod;return ui_game_state;}
+static uint8_t ui_available(uint64_t kind,HfRef key)
+{
+    assert(key==assassination_icon || key==assassination_board_icon);
+    assert(kind==UINT64_C(0xcd4238c6a0c69e32) || kind==MATERIAL_RESOURCE_TYPE);
+    return !!(ready_mask & (kind==MATERIAL_RESOURCE_TYPE ? 2u : 1u));
+}
+static void fake_sprite(void *element,HfRef sprite,uint8_t zero)
+{
+    assert(element && !zero && sprite!=assassination_icon && sprite!=assassination_board_icon);
+    ++native_sprites;last_frame=sprite;memcpy((uint8_t *)element+0x148,&sprite,8);
+}
+static void fake_image(void *element,HfRef resource)
+{assert(element && resource==0xBEEFu);++native_images;}
+static void fake_base(void *element,HfRef base,HfRef resource,uint8_t zero)
+{assert(element && base==0x1234 && resource==0xBEEFu && !zero);++native_bases;}
+static void fake_slot(void *element,uint32_t slot,HfRef key,uint8_t sprite,uint8_t zero)
+{
+    assert(element && slot==0x3AA8B87Eu && !sprite && !zero && ready_mask==3);
+    ++ui_slots;slot_texture=key;
+}
+static void fake_uv(uint8_t *element)
+{
+    const float full[4]={0,0,1,1};
+    assert(element && !memcmp(element+0x150,&slot_texture,8));
+    assert(!memcmp(element+0x134,full,16));++ui_refresh;
+}
+static void fake_label(void *element,uint32_t id) {assert(element);shown_label=id;}
+static void fake_mission_card(void *element,uint64_t unused,const uint8_t *desc)
+{
+    (void)unused;const bool selected=desc[0x1A]==62;
+    assert(assassination_card_scope==selected && assassination_other_card!=selected);
+    assert(assassination_ui_text_id(ACTION_KEY)==(selected ? test_action_id() : ACTION_KEY));
+    const unsigned before=ui_slots;
+    assassination_sprite(element,0xABCD,0);
+    assert(ui_slots==before+(unsigned)selected);
+    if (selected) {
+        uint8_t neighbour[0x30]={0};neighbour[0x1A]=21;
+        mission_card(element,0,neighbour);
+        assert(assassination_card_scope && !assassination_other_card);
+        assert(assassination_ui_text_id(ACTION_KEY)==test_action_id());
+    }
+}
+static void check_rc38_ui(void)
+{
+    uint8_t widget[0x170]={0};const float crop[4]={.1f,.2f,.7f,.6f},full[4]={0,0,1,1};
+    const HfRef stock=0xABCD,aux=0xCAFE;
+    memcpy(assassination_definition_original+0x48,&aux,8);
+    assassination_ui_text_original[0]=fake_label;assassination_ui_text_original[1]=fake_label;
+    assert(assassination_ui_text_id(ACTION_KEY)==test_action_id());
+    assert(!strcmp((const char *)assassination_text(ACTION_KEY),"击杀帕秋莉"));
+    assert(assassination_ui_text_id(103)==test_action_id() && assassination_ui_text_id(104)==104);
+    assert(assassination_ui_text_id(105)==105 && assassination_ui_text_id(106)==106);
+    assassination_ui_text0(widget,ACTION_KEY);assert(shown_label==test_action_id());
+    missing_label=true;
+    assassination_ui_text1(widget,ACTION_KEY);assert(shown_label==ACTION_KEY);
+    assert(assassination_text(ACTION_KEY)==text(ACTION_KEY));
+    missing_label=false;assassination_ui_text1(widget,ACTION_KEY);assert(shown_label==test_action_id());
+    assassination_selected=21;
+    assert(assassination_ui_text_id(ACTION_KEY)==ACTION_KEY && assassination_ui_text_id(103)==103);
+    assert(assassination_text(ACTION_KEY)==text(ACTION_KEY));
+    puts("PASS rc38 action: 5fec058a, localized fallback, both UI setters, EngineText, late labels, locate and other tasks");
+    mission_sprite_original=fake_sprite;mission_image_original=fake_image;mission_base_original=fake_base;
+    mission_image_slot=fake_slot;mission_image_uv=fake_uv;can_get_resource=ui_available;
+    assert(assassination_board_icon && assassination_board_icon!=assassination_icon);
+    assert(!custom_ui_image(stock) && !custom_ui_image(aux) && !custom_ui_image(0));
+    memcpy(widget+0x114,crop,16);
+    /* A planet glyph can be requested before hovering or selecting anything. */
+    for (ready_mask=0;ready_mask<=2;++ready_mask) {
+        assassination_sprite(widget,assassination_board_icon,0);
+        assert(!ui_slots && !ui_refresh && last_frame==stock);
+    }
+    assassination_sprite(widget,assassination_board_icon,0);
+    assert(native_sprites==4 && ui_slots==1 && ui_refresh==1 && last_frame==stock);
+    assert(slot_texture==assassination_board_icon && !memcmp(widget+0x114,crop,16));
+    assassination_selected=62;
+    assassination_image(widget,aux);
+    assert(ui_slots==2 && !native_images && slot_texture==assassination_board_icon);
+    assassination_base_image(widget,0x1234,assassination_icon,0);
+    assert(ui_slots==3 && last_frame==0x1234 && slot_texture==assassination_board_icon);
+    assert(!memcmp(widget+0x114,crop,16));
+    assassination_image(widget,0xBEEFu);assassination_base_image(widget,0x1234,0xBEEFu,0);
+    assert(native_images==1 && native_bases==1 && ui_slots==3);
+    /* The custom slot must remain untouched on a failed widget update. */
+    uint8_t saved[sizeof widget];memcpy(saved,widget,sizeof saved);
+    reject_at=(uintptr_t)widget+0x134;fail_mode=3;failed=0;
+    assassination_base_image(widget,0x1234,assassination_board_icon,0);
+    assert(ui_slots==3 && !memcmp(widget,saved,sizeof saved));
+    const unsigned sprite_count=native_sprites;
+    reject_at=(uintptr_t)widget+0x150;failed=0;
+    assassination_base_image(widget,0x1234,assassination_board_icon,0);
+    assert(ui_slots==4 && ui_refresh==4 && native_sprites==sprite_count+2 && !memcmp(widget,saved,sizeof saved));
+    reject_at=0;failed=fail_mode=0;
+    puts("PASS rc38 board: unselected planet, transparent icon key, three APIs, preserve crop, stock fallback, material and texture gating");
+    ui_game_state=HF_STATE_MISSION;
+    assassination_base_image(widget,0x1234,stock,0);
+    assert(ui_slots==5 && last_frame==0x1234 && slot_texture==assassination_icon && !memcmp(widget+0x114,full,16));
+    assassination_image(widget,assassination_board_icon);
+    assert(ui_slots==6 && slot_texture==assassination_icon && ui_refresh==6);
+    ui_game_state=HF_STATE_SHIP;runtime_core_ready=true;mission_card_original=fake_mission_card;
+    uint8_t desc[0x30]={0};desc[0x1A]=21;
+    mission_card(widget,0,desc);assert(ui_slots==6 && !assassination_other_card && !assassination_card_scope);
+    assassination_selected=21;desc[0x1A]=62;
+    mission_card(widget,0,desc);
+    assert(!assassination_card_scope && !assassination_other_card && ui_slots==7 && slot_texture==assassination_board_icon);
+    assert(assassination_ui_text_id(ACTION_KEY)==ACTION_KEY && !custom_ui_image(stock));
+    puts("PASS rc38 card: correct frame, neighbour isolation and nested scope restoration, distinct in-mission red mask");
+}
 static void ui(void)
 {
     table_fixture();assassination_installed=true;assassination_selected=assassination_row=62;
@@ -220,12 +344,14 @@ static void ui(void)
     uint8_t preview[0x130]={0};const HfRef stock=0xABCD;
     memcpy(assassination_definition_original+0x40,&stock,8);memcpy(preview+0x118,&stock,8);put(preview+0x110,777);preview[0x124]=1;
     assassination_fix_preview(preview);assert(get(preview+0x110)==((uint32_t)(resource_hash("codex/ring_warden/objective/briefing#text")>>32)^1u) && preview[0x124]==1);
+    assert(!memcmp(preview+0x118,&assassination_board_icon,8));
     put(preview+0x110,888);memcpy(preview+0x118,&(HfRef){0xDEAD},8);uint8_t before[sizeof preview];memcpy(before,preview,sizeof before);
     assassination_fix_preview(preview);assert(!memcmp(before,preview,sizeof before));
+    check_rc38_ui();
 }
 int main(void)
 {
-    HfApi mock={.size=sizeof mock,.version=20,.read=memory_read,.write=memory_write,.module_base=module_base,.global=global,.resource_hash=resource_hash,.log=logger};
+    HfApi mock={.size=sizeof mock,.game_state=fake_ui_state,.version=20,.read=memory_read,.write=memory_write,.module_base=module_base,.global=global,.resource_hash=resource_hash,.log=logger};
     const HfApi *ptr=&mock;api=&mock;owner=(HfMod *)&ptr;
     image=VirtualAlloc(NULL,0x4000000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);state=calloc(1,0xF13000);state_cell=state;assert(image && state);
     installation();delta_copy();delta_failures();registration_retry();ui();VirtualFree(image,0,MEM_RELEASE);free(state);

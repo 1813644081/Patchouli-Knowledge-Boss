@@ -48,11 +48,13 @@ static void mission_card(void *card,uint64_t unused,const uint8_t *mission)
     if (!runtime_core_ready) {mission_card_original(card,unused,mission);return;}
     uint16_t row=UINT16_MAX;
     if (!read_value(mission,0x1A,&row,sizeof row) || row>=162) {mission_card_original(card,unused,mission);return;}
-    const bool previous=assassination_card_scope;
-    assassination_card_scope=assassination_installed && row==assassination_row;
+    const bool previous=assassination_card_scope,other=assassination_other_card;
+    assassination_card_scope=assassination_installed && !assassination_publication_fault && row==assassination_row;
+    assassination_other_card=!assassination_card_scope;
     if (assassination_card_scope) assassination_enable_definition(true);
     mission_card_original(card,unused,mission);
     assassination_card_scope=previous;
+    assassination_other_card=other;
 }
 static bool install_native_mission_ui(HfMod *mod)
 {

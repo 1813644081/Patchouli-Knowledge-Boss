@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "patches": [
+    {
+      "package": "codex/ring_warden/ui_resident",
+      "load": "session",
+      "resources": [
+        {
+          "icon": "icons/assassination_mask.png",
+          "name": "codex/ring_warden/icons/assassination_hud",
+          "prepare": "raw"
+        },
+        {
+          "icon": "icons/assassination_mask.png",
+          "name": "codex/ring_warden/icons/assassination_board",
+          "prepare": "image"
+        }
+      ]
+    }
+  ]
+}
