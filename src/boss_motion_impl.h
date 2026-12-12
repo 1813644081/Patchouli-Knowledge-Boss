@@ -10,14 +10,40 @@ typedef struct {
 } BossMotionBinding;
 
 typedef struct {
-    volatile LONG sequence,epoch,entity,unit,network,index,point[3];
+    volatile LONG sequence,epoch,entity,unit,network,index,point[3],xy[2],drive;
     volatile LONG64 tick;
 } BossMotionMailbox;
-typedef struct {uint32_t epoch,entity,unit,network,index;float point[3];ULONGLONG tick;} BossMotionSample;
+typedef struct {uint32_t epoch,entity,unit,network,index;float point[3],xy[2];LONG drive;ULONGLONG tick;} BossMotionSample;
 static BossMotionMailbox boss_motion_intent,boss_motion_result;
 static ULONGLONG boss_motion_log_after;
+enum {XY_IDLE,XY_READY,XY_SENT,XY_LAYOUT,XY_MODE,XY_BUSY,XY_BUFFER,XY_EXPIRED,XY_PAUSED};
+static LONG boss_xy_layout;
 
-static void boss_motion_publish(BossMotionMailbox *box,const BossMotionBinding *b,const float point[3])
+/* Build 25480438, mode 4. SetVelocity updates observations, but MoveObject
+ * takes travel from a separate native command. Check the actual reader,
+ * stride, consume-and-clear instructions and mode dispatch once on the
+ * simulation thread. A different build retains the independent Z controller. */
+static bool boss_xy_supported(void)
+{
+    if (boss_xy_layout) return boss_xy_layout>0;
+    size_t size=0;
+    const uintptr_t base=api->module_base ? api->module_base("game.dll",&size) : 0;
+    const bool ok=base && size>=0x5A1894 && api->code_matches &&
+        api->code_matches(base+0x59FF3D,"80 7C 08 20 00") &&
+        api->code_matches(base+0x59FF6B,"49 8B 84 24 C0 48 00 00") &&
+        api->code_matches(base+0x59FFBA,"49 6B F7 1C") &&
+        api->code_matches(base+0x5A0046,"80 7C 08 21 00") &&
+        api->code_matches(base+0x5A00BD,"49 8B 84 24 C0 48 00 00") &&
+        api->code_matches(base+0x5A00D7,"F3 44 0F 58 6C 06 10 F3 44 0F 58 74 06 14 F3 44 0F 58 7C 06 18") &&
+        api->code_matches(base+0x5A00F5,"F2 0F 11 44 06 10 89 4C 06 18") &&
+        api->code_matches(base+0x5A03B2,"8B 44 10 1C FF C8 83 F8 06") &&
+        api->code_matches(base+0x5A1890,"70 0B 5A 00") &&
+        api->code_matches(base+0x5A0E27,"E8 F4 DA FF FF");
+    boss_xy_layout=ok ? 1 : -1;
+    return ok;
+}
+
+static void boss_motion_publish(BossMotionMailbox *box,const BossMotionBinding *b,const float point[3],const float xy[2],LONG drive)
 {
     InterlockedIncrement(&box->sequence);
     InterlockedExchange(&box->epoch,(LONG)b->epoch);
@@ -26,6 +52,8 @@ static void boss_motion_publish(BossMotionMailbox *box,const BossMotionBinding *
     InterlockedExchange(&box->network,(LONG)b->identity.network);
     InterlockedExchange(&box->index,(LONG)b->index);
     for (unsigned a=0;a<3;++a) {LONG bits;memcpy(&bits,point+a,4);InterlockedExchange(&box->point[a],bits);}
+    for (unsigned a=0;a<2;++a) {LONG bits;memcpy(&bits,xy+a,4);InterlockedExchange(&box->xy[a],bits);}
+    InterlockedExchange(&box->drive,drive);
     InterlockedExchange64(&box->tick,(LONG64)GetTickCount64());
     InterlockedIncrement(&box->sequence);
 }
@@ -39,6 +67,8 @@ static bool boss_motion_sample(BossMotionMailbox *box,BossMotionSample *sample)
     sample->network=(uint32_t)InterlockedCompareExchange(&box->network,0,0);
     sample->index=(uint32_t)InterlockedCompareExchange(&box->index,0,0);
     for (unsigned a=0;a<3;++a) {LONG bits=InterlockedCompareExchange(&box->point[a],0,0);memcpy(sample->point+a,&bits,4);}
+    for (unsigned a=0;a<2;++a) {LONG bits=InterlockedCompareExchange(&box->xy[a],0,0);memcpy(sample->xy+a,&bits,4);}
+    sample->drive=InterlockedCompareExchange(&box->drive,0,0);
     sample->tick=(ULONGLONG)InterlockedCompareExchange64(&box->tick,0,0);
     return seq==InterlockedCompareExchange(&box->sequence,0,0) && encounter_point_valid(sample->point);
 }
@@ -100,6 +130,12 @@ static void boss_motion_diagnostic(const char *reason,const float actual[3],floa
 {
     if (now<boss_motion_log_after) return;
     boss_motion_log_after=now+2000;
+    BossMotionSample last;
+    static const char *const states[]={"idle","ready","submitted","layout","mode","occupied","buffer","expired","paused"};
+    if (boss_motion_sample(&boss_motion_result,&last) && last.epoch==combat_epoch && last.entity==boss.entity &&
+        last.index==boss.motion_index && now>=last.tick && now-last.tick<=500 && (unsigned)last.drive<sizeof states/sizeof *states)
+        api->log(owner,"[BOSS-XY] entity=%08x input=%s resolved_step=%.4f,%.4f",
+            last.entity,states[last.drive],last.xy[0],last.xy[1]);
     api->log(owner,"[BOSS-AI] %s entity=%08x spawn_network=%u index=%u phase=%u state=%u target=%08x actual=%.2f,%.2f,%.2f requested_z=%.2f target_z=%.2f nav=%u",
         reason,boss.entity,boss.network,boss.motion_index,boss.phase,boss.motion_state,boss.target,
         actual[0],actual[1],actual[2],boss.hover_z,target,motion_navigation.status);
@@ -112,7 +148,37 @@ static bool boss_motion_writable(void *address,size_t size)
         (uintptr_t)address+size>=(uintptr_t)address &&
         (uintptr_t)address+size<=(uintptr_t)page.BaseAddress+page.RegionSize;
 }
-typedef struct {bool active;BossMotionBinding binding;BossMotionSample intent;float dt;} BossMotionTick;
+typedef struct {bool active;BossMotionBinding binding;BossMotionSample intent;float dt;LONG drive;} BossMotionTick;
+static LONG boss_motion_submit_xy(const BossMotionTick *t)
+{
+    const BossMotionBinding *b=&t->binding;
+    if (t->intent.drive!=XY_READY) return t->intent.drive;
+    if (!runtime_core_ready || InterlockedCompareExchange(&finale_lock,0,0) ||
+        boss.casting || boss.preparing_bolt || hf_global_MotionManager(owner)!=b->manager) return XY_PAUSED;
+    const ULONGLONG now=GetTickCount64();
+    if (now<t->intent.tick || now-t->intent.tick>150) return XY_EXPIRED;
+    if (now<boss.turn_locked_until || now<boss.motion_recover_until) return XY_PAUSED;
+    const float speed=hypotf(t->intent.xy[0],t->intent.xy[1]);
+    if (!(speed>.001f && speed<=4.001f)) return XY_IDLE;
+    for (unsigned a=0;a<3;++a) if (fabsf(b->velocity[a])>25) return XY_BUSY;
+    uint32_t mode=0;uint8_t flags[2],motion_flags[3];
+    if (!read_value(b->sources,0x2Cu*b->index+0x1C,&mode,4) || mode!=4 ||
+        !read_value(b->sources,0x2Cu*b->index+0x20,flags,2) || flags[0]!=1 || flags[1] ||
+        !read_value(b->records,0x84u*b->index+0xD,motion_flags,3) || motion_flags[0] || motion_flags[2]) return XY_MODE;
+    uint8_t *rows=NULL;float input[7];
+    const size_t off=b->index*sizeof input;
+    if (!read_value(b->manager,0x48C0,&rows,sizeof rows) || !rows ||
+        (uintptr_t)rows>UINTPTR_MAX-off-sizeof input || ((uintptr_t)rows&3) ||
+        !read_value(rows,off,input,sizeof input)) return XY_BUFFER;
+    for (unsigned a=0;a<7;++a) if (!isfinite(input[a])) return XY_BUFFER;
+    /* Don't add travel to a native driver or replace impulses. The original
+     * call immediately consumes XY. It owns the base vector, Z and collision. */
+    if ((input[3] && (input[0] || input[1])) || input[4] || input[5]) return XY_BUSY;
+    uint8_t *xy=rows+off+16;
+    if (!boss_motion_writable(xy,8)) return XY_BUFFER;
+    memcpy(xy,t->intent.xy,8);
+    return XY_SENT;
+}
 static BossMotionTick boss_motion_begin(const void *manager,uint32_t index,float dt)
 {
     BossMotionTick t={0};
@@ -121,7 +187,7 @@ static BossMotionTick boss_motion_begin(const void *manager,uint32_t index,float
         !boss_motion_binding(manager,index,&t.binding) ||
         !boss_motion_sample(&boss_motion_intent,&t.intent) || !boss_motion_sample_matches(&t.intent,&t.binding) ||
         !(t.intent.point[1]>0 && t.intent.point[1]<=8)) return t;
-    t.active=true;t.dt=dt;return t;
+    t.active=true;t.dt=dt;t.drive=boss_motion_submit_xy(&t);return t;
 }
 static void boss_motion_commit(const BossMotionTick *t,const HfMotionManager *manager,uint32_t index)
 {
@@ -137,7 +203,8 @@ static void boss_motion_commit(const BossMotionTick *t,const HfMotionManager *ma
     uint8_t *source=(uint8_t *)current.sources+index*0x2Cu;
     if (!boss_motion_writable(result+8,4) || !boss_motion_writable(source+8,4)) return;
     memcpy(result+8,resolved+2,4);memcpy(source+8,resolved+2,4);
-    boss_motion_publish(&boss_motion_result,&current,resolved);
+    const float step[2]={resolved[0]-t->binding.source[0],resolved[1]-t->binding.source[1]};
+    boss_motion_publish(&boss_motion_result,&current,resolved,step,t->drive);
     InterlockedExchange(&hover_position_written,1);
 }
 
@@ -197,9 +264,7 @@ static void steer_boss(const float position[3],float dt)
     }
     const float vertical_speed=meteor_interlude() || now<familiar_return_until ? 8.0f : 1.2f;
     boss.hover_z=position[2]+clampf(target-position[2],-vertical_speed*fminf(dt,.1f),vertical_speed*fminf(dt,.1f));
-    const float intent[3]={boss.hover_z,vertical_speed,0};boss_motion_publish(&boss_motion_intent,&after,intent);
     LONG altitude;memcpy(&altitude,&boss.hover_z,4);InterlockedExchange(&hover_altitude,altitude);
-    InterlockedExchange(&hover_motion_index,(LONG)index+1);
     const float glide=clampf((hypotf(desired[0],desired[1])-.3f)/2.4f,0,1),step=3.8f*fminf(dt,.1f);
     boss.glide+=clampf(glide-boss.glide,-step,step);
     InterlockedExchange(&visual_moving,(LONG)lroundf(1000*boss.glide));
@@ -210,8 +275,12 @@ static void steer_boss(const float position[3],float dt)
         if (locked || recovering) desired[0]=desired[1]=0;
         const float smoothed=hypotf(desired[0],desired[1]);
         if (smoothed>4) for (unsigned a=0;a<2;++a) desired[a]*=4/smoothed;
-        set_velocity(NULL,boss.entity,desired);
     }
+    const float intent[3]={boss.hover_z,vertical_speed,0};
+    const LONG drive=knockback || locked || recovering ? XY_PAUSED : !boss_xy_supported() ? XY_LAYOUT : XY_READY;
+    boss_motion_publish(&boss_motion_intent,&after,intent,desired,drive);
+    InterlockedExchange(&hover_motion_index,(LONG)index+1);
+    if (!knockback) set_velocity(NULL,boss.entity,desired);
     float committed[3];
     const char *reason=!boss_motion_committed(after.identity.unit,committed) ? "POSITION_UNCOMMITTED" :
         locked ? "HORIZONTAL_LOCK" : recovering ? "RECOVER" : !boss.has_target ? "NO_TARGET_RETURN" :

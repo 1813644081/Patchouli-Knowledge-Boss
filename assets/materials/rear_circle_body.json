@@ -3,19 +3,61 @@
   "albedo": "codex/ring_warden/character/rear_circle_albedo",
   "template_material": "af12e8e71f5d8ae7",
   "albedo_template_parent": "7712ee7808e0ec50",
-  "parent": "ef050126eedc3e05",
+  "parent": "d3701fc725106c09",
   "albedo_slot": "ac652e43",
-  "rgba": [220, 200, 255, 255],
+  "rgba": [
+    220,
+    200,
+    255,
+    0
+  ],
   "size": 64,
   "mips": 7,
-  "emission_template": "assets/materials/circle_emission/native_flat_emissive.material",
-  "emission_template_material": "6e7b227c0c14d2bb",
+  "emission_template": "assets/materials/circle_emission/native_surface_emissive.material",
+  "emission_template_material": "f46f727651d7b80b",
   "emission": {
-    "intensity_parameter": "02f6dc5b",
-    "color_parameter": "cb577b8f",
+    "intensity_parameter": "32c02400",
     "intensity": 2.5,
-    "color_linear": [0.7156935005, 0.5775804404, 1.0],
-    "parent_gpu_sha256": "e59f1b4f197e934b8286f872efccf1a15e0a3e7588b5579960c637eb03ded8f0"
+    "parent_gpu_sha256": "9359b0c1d9360d319036b4cf5a4de1bf5859b110731ab30462df1ac7ccaf5100"
   },
-  "purpose": "Native opaque flat emissive material for both rigid rear-circle meshes. Pale violet-white, independent of scene lights; geometry supplies cut-outs. The former private albedo texture is retained unchanged for compatibility but is not sampled."
+  "purpose": "Two rigid rear seals use the native solid surface and its emission pass. Glyph openings are real cutouts. Base alpha is metalness, not opacity.",
+  "surface_maps": {
+    "normal": {
+      "name": "codex/ring_warden/character/rear_circle_surface_normal",
+      "slot": "1d57dcf3",
+      "rgba": [
+        128,
+        128,
+        255,
+        204
+      ]
+    },
+    "emission": {
+      "name": "codex/ring_warden/character/rear_circle_surface_glow",
+      "slot": "ca6f2cf1",
+      "rgba": [
+        183,
+        147,
+        255,
+        255
+      ]
+    },
+    "base": {
+      "name": "codex/ring_warden/character/rear_circle_albedo",
+      "slot": "848ba63b",
+      "rgba": [
+        220,
+        200,
+        255,
+        0
+      ]
+    }
+  },
+  "overrides": {
+    "32c02400": 2.5,
+    "a3351311": 0.0,
+    "4a7cd0ef": 0.0,
+    "4b564f57": 65535.0,
+    "4a6796c6": 0.0
+  }
 }

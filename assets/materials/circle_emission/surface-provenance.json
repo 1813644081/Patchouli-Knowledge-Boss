@@ -1,0 +1,31 @@
+{
+  "build": "25480438",
+  "name": "0xf46f727651d7b80b",
+  "type": "0xeac0b497876adedf",
+  "parts": [
+    {
+      "archive": "18235e0c9ec0e636",
+      "offset": 164529552,
+      "size": 592,
+      "sha256": "1f668c1c5327611f345b00bbb2d2d6a7f531da00cdffeedafcb557200b8d59b6"
+    },
+    {
+      "archive": "18235e0c9ec0e636.gpu_resources",
+      "offset": 353347712,
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "archive": "18235e0c9ec0e636.stream",
+      "offset": 151742992,
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "lookup": "current-game archive tables; local hints optional",
+  "full_bundle_hashes_checked": false,
+  "files": {
+    "native_surface_emissive.material": "1f668c1c5327611f345b00bbb2d2d6a7f531da00cdffeedafcb557200b8d59b6"
+  },
+  "purpose": "Build 25480438 solid surface with geometry buffer and separate emission. Only the private child binds the circle maps."
+}

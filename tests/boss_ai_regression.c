@@ -17,9 +17,14 @@ static uint8_t mission[32],objects[3][32],descriptors[3][24],component[24];
 static void *worlds[1],*motion_descriptors[2];
 static uint8_t records[2*0x84],positions[2*0xA4],sources[2*0x2C],health_records[2*0x1B8];
 static uint32_t motion_buckets[8][2],health_buckets[8][2];
-static float actual[3][3],submitted[3];
+static float actual[3][3],submitted[3],commands[2][7],consumed[3];
 static unsigned velocity_calls,root_calls,native_calls,mutation;
 static bool wall,read_fail;
+static bool wrong_layout;
+static uintptr_t fixture_module(const char *name,size_t *size)
+{*size=0x600000;return !strcmp(name,"game.dll") ? 0x10000000 : 0;}
+static int fixture_signature(uintptr_t address,const char *pattern)
+{return address>=0x1059FED0 && address<0x105A1894 && pattern && !wrong_layout;}
 static int authority=1;
 static uint8_t share_bytes[64];static uint32_t share_size;static int share_error;
 static int memory_read(uintptr_t p,void *out,size_t n) {if (!p || read_fail) return 1;memcpy(out,(void *)p,n);return 0;}
@@ -46,7 +51,7 @@ static uint32_t share_get(HfMod *m,uint64_t k,void *p,uint32_t n)
 static void velocity(void *unused,uint32_t e,const float *v)
 {
     (void)unused;CHECK(e==42);uint32_t i;CHECK(native_index((uint8_t *)&motion+0x48A0,42,&i));
-    memcpy((uint8_t *)motion.records+i*0x84,v,12);memcpy(submitted,v,12);++velocity_calls;
+    memcpy((uint8_t *)motion.records+i*0x84,v,12);memcpy((uint8_t *)motion.positions+i*0xA4+12,v,12);memcpy(submitted,v,12);++velocity_calls;
 }
 static void native_move(void *m,uint32_t i,float dt,uint64_t a,uint64_t b,uint64_t c)
 {
@@ -54,9 +59,20 @@ static void native_move(void *m,uint32_t i,float dt,uint64_t a,uint64_t b,uint64
     float *out=(float *)((uint8_t *)motion.positions+i*0xA4);
     float *from=(float *)((uint8_t *)motion.sources+i*0x2C);
     float *v=(float *)((uint8_t *)motion.records+i*0x84);
-    for (unsigned j=0;j<3;++j) out[j]=from[j]+v[j]*dt;
+    /* Build 25480438 reads a separate 28-byte motion command before
+     * resolving travel. The old mock incorrectly integrated the velocity
+     * record itself, so SetVelocity alone always passed the test. */
+    float *input=NULL;memcpy(&input,(uint8_t *)&motion+0x48C0,sizeof input);
+    uint8_t *source=(uint8_t *)motion.sources+i*0x2C;
+    if (!source[0x20] || !input) return;
+    input+=7*i;
+    for (unsigned j=0;j<3;++j) {
+        consumed[j]=input[j]*input[3]+input[4+j];input[4+j]=0;
+        v[j]=consumed[j];out[j]=from[j]+v[j]*dt;
+    }
     if (wall) out[0]=from[0]; // represents a wall hit resolved by the game
     out[2]-=2; // gravity/ground result; only the Boss hover axis is overridden
+    memcpy(from,out,12);
     if (mutation==1) ++combat_epoch;
     if (mutation==2) motion.sources=NULL;
     if (mutation==3) memcpy(descriptors[0]+12,&(uint32_t){91},4);
@@ -70,17 +86,19 @@ static void locate(unsigned index)
 {
     motion_buckets[42%8][1]=index;motion_descriptors[index]=component;
     memcpy(records+index*0x84+0x3C,&(int32_t){-1},4);
+    sources[index*0x2C+0x20]=1;sources[index*0x2C+0x1C]=4;
     memcpy(sources+index*0x2C,actual[0],12);memcpy(positions+index*0xA4,actual[0],12);
 }
 static void reset(void)
 {
-    static HfApi mock={.size=sizeof(HfApi),.read=memory_read,.global=global,.log=quiet_log,.is_authority=is_authority,.share_set=share_set,.share_get=share_get};
+    static HfApi mock={.module_base=fixture_module,.code_matches=fixture_signature,.size=sizeof(HfApi),.read=memory_read,.global=global,.log=quiet_log,.is_authority=is_authority,.share_set=share_set,.share_get=share_get};
     static const HfApi *pointer=&mock;api=&mock;owner=(HfMod *)&pointer;
     memset(&boss,0,sizeof boss);memset(&last_spell,0,sizeof last_spell);
     memset(records,0,sizeof records);memset(positions,0,sizeof positions);memset(sources,0,sizeof sources);
     memset(&boss_motion_intent,0,sizeof boss_motion_intent);memset(&boss_motion_result,0,sizeof boss_motion_result);
     memset(observed_players,0,sizeof observed_players);memset(&health,0,sizeof health);
     clear_motion_navigation();initialization_committed=runtime_core_ready=true;combat_authority_lost=false;
+    boss_xy_layout=0;wrong_layout=false;
     authority=1;read_fail=false;wall=false;mutation=0;fixture_time=10000;velocity_calls=root_calls=native_calls=0;
     combat_epoch=99;boss_resource=0xB055;unit_resource=0xCAFE;
     boss.entity=42;boss.network=INVALID_NETWORK;boss.phase=1;boss.has_target=true;boss.target=43;
@@ -95,6 +113,8 @@ static void reset(void)
     memcpy(component,descriptors[0],24);worlds[0]=mission;core.world_count=1;core.worlds=worlds;
     mode.mission=mission;memcpy(mission+0x14,&(uint32_t){1},4);
     motion=(HfMotionManager){.count=2,.descriptors=motion_descriptors,.records=records,.positions=positions,.sources=sources};
+    memset(commands,0,sizeof commands);memset(consumed,0,sizeof consumed);
+    memcpy((uint8_t *)&motion+0x48C0,&(void *){commands},sizeof(void *));
     map_setup((uint8_t *)&motion+0x48A0,motion_buckets,42,0);locate(0);
     health.count=2;health.records=health_records;memset(health_records,0,sizeof health_records);
     map_setup((uint8_t *)&health+0x1030,health_buckets,43,0);health_buckets[44%8][0]=44;health_buckets[44%8][1]=1;
@@ -109,7 +129,7 @@ static void frame(void)
 {
     steer_boss(actual[0],.1f);uint32_t i;CHECK(native_index((uint8_t *)&motion+0x48A0,42,&i));
     move_object(&motion,i,.1f,0,0,0);apply_flight_root(90);
-    memcpy((uint8_t *)motion.sources+i*0x2C,actual[0],12);fixture_time+=100;
+    fixture_time+=100;
 }
 static void identities(void)
 {
@@ -179,4 +199,36 @@ static void targeting_and_sync(void)
     authority=1;share_error=1;next_flight_share=0;sync_flight_height(fixture_time);CHECK(next_flight_share==fixture_time+250);
     puts("PASS: living target selection/reselection/range, actual versus target altitude snapshot, invalid snapshot and send-failure backoff");
 }
-int main(void) {identities();movement();commit_guards();targeting_and_sync();return 0;}
+static void motion_input(void)
+{
+    reset();
+    for (unsigned i=0;i<60;++i) {
+        steer_boss(actual[0],1.f/60);CHECK(!commands[0][4] && !commands[0][5]);
+        move_object(&motion,0,1.f/60,0,0,0);apply_flight_root(90);
+        CHECK_CLOSE(consumed[0],submitted[0]);CHECK_CLOSE(consumed[1],submitted[1]);
+        CHECK(!commands[0][4] && !commands[0][5]);fixture_time+=17;
+    }
+    CHECK(actual[0][0]>3 && actual[0][0]<=4.001f);
+    printf("PASS: mode 4, 60 native steps, %.3f m horizontal in one second, one-shot cleared\n",actual[0][0]);
+    reset();commands[0][4]=-1.25f;commands[0][6]=.5f;frame();
+    CHECK_CLOSE(consumed[0],-1.25f);CHECK_CLOSE(consumed[2],.5f);CHECK_CLOSE(actual[0][0],-.125f);
+    reset();commands[0][1]=1;commands[0][3]=2;frame();CHECK_CLOSE(consumed[0],0);CHECK_CLOSE(consumed[1],2);
+    reset();commands[0][6]=.25f;frame();CHECK(consumed[0]>0);CHECK_CLOSE(consumed[2],.25f);
+    reset();locate(1);commands[0][4]=.875f;frame();CHECK_CLOSE(commands[0][4],.875f);CHECK(actual[0][0]>0);
+    reset();wrong_layout=true;boss.phase=3;frame();CHECK_CLOSE(actual[0][0],0);CHECK(actual[0][2]>5);
+    reset();sources[0x1C]=3;frame();CHECK_CLOSE(actual[0][0],0);
+    reset();sources[0x21]=1;frame();CHECK_CLOSE(actual[0][0],0);
+    reset();records[0xD]=1;frame();CHECK_CLOSE(actual[0][0],0);
+    reset();memcpy(records,&(float){30},4);frame();CHECK_CLOSE(actual[0][0],0);
+    reset();steer_boss(actual[0],.1f);fixture_time+=151;
+    move_object(&motion,0,.1f,0,0,0);CHECK_CLOSE(consumed[0],0);
+    reset();steer_boss(actual[0],.1f);boss.casting=true;move_object(&motion,0,.1f,0,0,0);CHECK_CLOSE(consumed[0],0);
+    reset();steer_boss(actual[0],.1f);authority=0;move_object(&motion,0,.1f,0,0,0);CHECK_CLOSE(consumed[0],0);
+    reset();steer_boss(actual[0],.1f);++combat_epoch;move_object(&motion,0,.1f,0,0,0);CHECK_CLOSE(consumed[0],0);
+    reset();steer_boss(actual[0],.1f);CHECK(!boss_motion_begin(&motion,1,.1f).active);
+    void *ro=VirtualAlloc(NULL,4096,MEM_RESERVE|MEM_COMMIT,PAGE_READONLY);CHECK(ro);
+    memcpy((uint8_t *)&motion+0x48C0,&ro,sizeof ro);
+    CHECK(boss_motion_begin(&motion,0,.1f).drive==XY_BUFFER);CHECK(VirtualFree(ro,0,MEM_RELEASE));
+    puts("PASS: preserves base/impulse/Z and other rows, mode/layout/flags/knockback/age/lock/authority/epoch/readonly guards");
+}
+int main(void) {identities();movement();motion_input();commit_guards();targeting_and_sync();return 0;}
