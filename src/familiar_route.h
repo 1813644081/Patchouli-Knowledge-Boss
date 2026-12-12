@@ -51,7 +51,7 @@ static void flight_detour(ULONGLONG now)
     flight_note(flight.mode==FLY_HOLD?"hover-and-retry":flight.mode==FLY_REVERSE?"reverse":"side-probe",now);
     s->status=NAV_IDLE;
 }
-static void flight_plan_segment(const float target[3],ULONGLONG now,float out[3])
+static bool flight_plan_segment(const float target[3],ULONGLONG now,float out[3])
 {
     static const float turns[]={0,.7853982f,-.7853982f,1.5707963f,-1.5707963f,0,3.14159265f,0};
     const float *p=flight.position;
@@ -70,6 +70,14 @@ static void flight_plan_segment(const float target[3],ULONGLONG now,float out[3]
     const float len=hypotf(hypotf(dx,dy),dz);
     const float scale=len>2.2f ? 2.2f/len : 1.0f;
     out[0]=p[0]+dx*scale;out[1]=p[1]+dy*scale;out[2]=p[2]+dz*scale;
+    /* A long wall can reject the orbit on every sample. Repeated side
+     * steps must not carry the familiar away from a stationary player.
+     * Skip outward detours near the rim and test the opposite heading.
+     * When the target moves away, only take detours that close the gap. */
+    if (flight.mode==FLY_RISE) return out[2]<=target[2]+15.0f;
+    if (flight.mode==FLY_ORBIT) return true;
+    const float radius=horizontal_range(out,target);
+    return radius<=19.0f || radius+.02f<horizontal_range(p,target);
 }
 static void flight_progress(ULONGLONG now,float dt)
 {
@@ -157,8 +165,9 @@ static void tick_familiar_flight(ULONGLONG now)
     } else if (state==NAV_CLEAR) {
         flight_progress(now,dt);
     } else if (state==NAV_IDLE && now>=flight.retry) {
-        float end[3];flight_plan_segment(boss.hover_target,now,end);
-        if (!flight_begin(flight.position,end,familiar_life.entity,now)) {
+        float end[3];
+        if (!flight_plan_segment(boss.hover_target,now,end)) flight_detour(now);
+        else if (!flight_begin(flight.position,end,familiar_life.entity,now)) {
             flight.speed=0;flight.retry=now+150;flight_note("unverified-hover",now);
         }
     }

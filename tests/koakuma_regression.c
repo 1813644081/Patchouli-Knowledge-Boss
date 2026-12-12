@@ -195,4 +195,5 @@ static void remote32(void)
 }
 #include "damage33.h"
 #include "route33.h"
-int main(void) {guard32();loss32();recover32();remote32();test_damage33();test_boss_seal33();test_route33();return 0;}
+#include "wall34.h"
+int main(void) {guard32();loss32();recover32();remote32();test_damage33();test_boss_seal33();test_route33();test_long_wall34();return 0;}
