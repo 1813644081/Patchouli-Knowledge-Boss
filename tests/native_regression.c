@@ -337,33 +337,27 @@ static void test_motion_navigation(HfApi *mock)
 static void test_finale_timeline(void)
 {
     for (unsigned ring=0;ring<120;++ring) for (unsigned layer=0;layer<4;++layer) {
-        unsigned count=0;
-        for (unsigned ray=0;ray<38;++ray) count+=finale_ray_enabled(layer,ring,ray);
-        assert(count==finale_original_layer_count(layer,ring));
-        const unsigned gap=(10-ring%10)%10;
-        assert(!finale_ray_enabled(layer,ring,gap) && !finale_ray_enabled(layer,ring,gap+1));
+        for (unsigned ray=0;ray<38;++ray)
+            assert(finale_ray_enabled(layer,ring,ray)==((ray+layer*2+ring)%10u>=2u));
+        assert(!finale_ray_enabled(layer,ring,38) && !finale_ray_enabled(4,ring,0));
     }
-    for (unsigned sequence=0;sequence<50;++sequence) for (unsigned count=8;count<=10;++count) {
-        const float radius=moon_warning_radius(count,sequence%3,false,sequence);
-        for (unsigned i=0;i<count;++i)
-            assert(fabsf(moon_impact_radius(i,count,sequence%3,false,sequence))+1.85f<radius);
-    }
-    assert(attack_window_valid(1500,1500) && attack_window_valid(1750,1500) && !attack_window_valid(1751,1500));
-    assert(finale_can_schedule(26000) && !finale_can_schedule(LAST_BARRAGE_MS-FINALE_WARNING_MS));
+    assert(finale_on_time(1500,1500) && finale_on_time(1750,1500) && !finale_on_time(1751,1500));
+    assert(!finale_on_time(1499,1500) && finale_can_schedule(29119) && !finale_can_schedule(29120));
     uint8_t *pool=calloc(1,PROJECTILE_TYPE+PROJECTILE_SLOTS*4);assert(pool);
     fire_projectile=fixture_fire;bolt_pool_verified=true;impact_rounds_ready=true;impact_bolts[0]=7001;
-    /* A real production bombardment populates native slot identities, and the
-     * marker remains until the last one stops flying. */
-    FinaleBomb bomb={.due=10000,.shots=10,.wave=1,.radius=7,.point={1,2,3}};
-    moon_bombardment_count(pool,bomb.point,bomb.wave,false,bomb.shots);
-    bomb.fired=true;bomb.ticket_count=10;
-    assert(fixture_native_shots==10 && finale_bomb_native_live(pool,&bomb,11000));
-    memset(pool+PROJECTILE_FLAGS,0,18);assert(finale_bomb_native_live(pool,&bomb,11000));
-    memset(pool+PROJECTILE_FLAGS,0,20);assert(!finale_bomb_native_live(pool,&bomb,11000));
+    const float center[3]={1,2,3};
+    moon_bombardment_count(pool,center,1,false,10);
+    assert(fixture_native_shots==10);
+    /* Native lifetime remains independently checked, but r79 warnings
+     * are gone at launch even while the projectiles are in flight. */
+    BoltVisual shot={.ticket=9,.type=7001,.entity=boss.entity};
+    float sample[3];
+    assert(bolt_mesh_position((void *)pool,10,&shot,sample));
+    memset(pool+PROJECTILE_FLAGS,0,20);
+    assert(!bolt_mesh_position((void *)pool,10,&shot,sample));
     memcpy(pool+PROJECTILE_FLAGS+18,&(uint16_t){PROJECTILE_IN_FLIGHT},2);
     memcpy(pool+PROJECTILE_SOURCE+9*PROJECTILE_SOURCE_STRIDE,&(uint32_t){12345},4);
-    assert(!finale_bomb_native_live(pool,&bomb,11000)); /* a slot reused by another source */
-    bomb.ticket_count=0;assert(finale_bomb_native_live(pool,&bomb,11000) && !finale_bomb_native_live(pool,&bomb,12451));
+    assert(!bolt_mesh_position((void *)pool,10,&shot,sample));
     free(pool);fire_projectile=NULL;bolt_pool_verified=false;impact_rounds_ready=false;impact_bolts[0]=0;element_pool=NULL;
 }
 
@@ -640,6 +634,6 @@ int main(void)
     test_prop_pose();
     test_rear_circle();
     test_prop33();
-    puts("PASS: private component alias/read-only/write/readback/node-map refusal and donor preservation; native objective relocation/identity/generation/completion; prop retirement/world-motion/parent/network; movement; overhead; companion death/recovery; wire replay/host/epoch/malformed/termination; late-join dedup/tombstones; clock/latency; rolling 60-message budget; host-change suspension; complete direct-hook rollback; terrain; retired world; visual ownership/performance counters; finale exact layer counts/common corridor/real trajectory warning coverage/native-slot completion/source identity/lateness/end-window");
+    puts("PASS: private component alias/read-only/write/readback/node-map refusal and donor preservation; native objective relocation/identity/generation/completion; prop retirement/world-motion/parent/network; movement; overhead; companion death/recovery; wire replay/host/epoch/malformed/termination; late-join dedup/tombstones; clock/latency; rolling 60-message budget; host-change suspension; complete direct-hook rollback; terrain; retired world; visual ownership/performance counters; r79 layer-specific gaps/native-slot completion/source identity/lateness/end-window");
     return 0;
 }

@@ -1,113 +1,197 @@
-/* Persistent warnings use the same native projectile lifetime and fixed point
- * as the host attack. A late join sees current warnings, never old explosions. */
-typedef struct {float point[3];uint32_t clock;float radius;} FinaleWarningNet;
-_Static_assert(3*sizeof(FinaleWarningNet)<=HF_SHARE_VALUE_MAX,"finale warning row");
-static const uint64_t finale_warning_share_key=UINT64_C(0x7061746368667700);
+/* r79 warns for 1.5 s, then removes the mark at launch. The damage is
+ * native and host-only. A client receives just the outstanding ground marks. */
+typedef struct {float point[3];uint32_t clock,serial;} FinaleWarningNet;
+_Static_assert(FINALE_BOMB_LIMIT%3==0 && 3*sizeof(FinaleWarningNet)<=HF_SHARE_VALUE_MAX,"finale warning row");
+/* A separate key keeps old radius/flight packets out of this timeline. */
+static const uint64_t finale_warning_share_key=UINT64_C(0x7061746368663600);
 static ULONGLONG finale_warning_next_share;
+static uint32_t finale_warning_seen[FINALE_BOMB_LIMIT];
 static void clear_finale_warning_rows(void)
 {
     finale_warning_next_share=0;
+    memset(finale_warning_seen,0,sizeof finale_warning_seen);
     if (host_mission() && combat_epoch) for (unsigned i=0;i<FINALE_BOMB_LIMIT/3;++i)
         encounter_share_set(owner,finale_warning_share_key+i,NULL,0);
 }
+static bool finale_warning_owned(const FinaleBomb *bomb)
+{
+    void *world=NULL;
+    return bomb->warning && bomb->object && bomb->world && unit_from_handle && unit_resource_name &&
+        unit_from_handle(bomb->warning)==bomb->object &&
+        read_value(bomb->object,0x18,&world,sizeof world) && world==bomb->world &&
+        visual_world_active(world) && unit_resource_name(bomb->warning)==finale_seal_resource;
+}
 static void retire_finale_bomb(FinaleBomb *bomb)
 {
-    remove_visual_unit(bomb->warning,finale_seal_resource);*bomb=(FinaleBomb){0};
+    const FinaleBomb prior=*bomb;
+    *bomb=(FinaleBomb){0};
+    if (finale_warning_owned(&prior)) remove_visual_unit(prior.warning,finale_seal_resource);
 }
-static void draw_finale_bomb(FinaleBomb *bomb)
+static bool draw_finale_bomb(FinaleBomb *bomb)
 {
-    /* The original GLB's outer radius is .9905 m. Preserve its artwork. */
-    const float scale=bomb->radius/.9905f;
-    const float point[3]={bomb->point[0],bomb->point[1],bomb->point[2]-.525f};
-    if (bomb->warning && unit_from_handle && !unit_from_handle(bomb->warning)) bomb->warning=0;
-    if (!bomb->warning) bomb->warning=ground_visual(finale_seal_resource,point,scale,true);
-    else if (set_local_position && set_local_scale) {
-        const float size[3]={scale,scale,scale};
-        set_local_position(bomb->warning,0,point);set_local_scale(bomb->warning,0,size);
-    }
+    if (!encounter_point_valid(bomb->point) || !(bomb->world=boss_world())) return false;
+    bomb->warning=ground_visual(finale_seal_resource,bomb->point,finale_warning_scale,true);
+    bomb->object=bomb->warning && unit_from_handle ? unit_from_handle(bomb->warning) : NULL;
+    return finale_warning_owned(bomb);
 }
 static void sync_finale_bombs(ULONGLONG now)
 {
-    if (!combat_clock_valid) return;
+    if (host_simulates_boss() || combat_authority_lost || !combat_epoch) return;
+    const uint32_t clock=combat_host_tick(now);
     for (unsigned batch=0;batch<FINALE_BOMB_LIMIT/3;++batch) {
         FinaleWarningNet packet[3]={0};
-        const bool available=encounter_share_get(owner,finale_warning_share_key+batch,packet,sizeof packet)==sizeof packet;
+        const bool have=combat_clock_valid &&
+            encounter_share_get(owner,finale_warning_share_key+batch,packet,sizeof packet)==sizeof packet;
         for (unsigned j=0;j<3;++j) {
-            FinaleBomb *bomb=&last_spell.barrage[batch*3+j];
+            const unsigned slot=batch*3+j;
+            FinaleBomb *bomb=&last_spell.barrage[slot];
             const FinaleWarningNet *mark=&packet[j];
-            int64_t age=(combat_host_tick(now)-(mark->clock&0x7FFFFFFFu))&0x7FFFFFFFu;
-            if (age>=INT64_C(0x40000000)) age-=INT64_C(0x80000000);
-            if (!available || !mark->clock || !encounter_point_valid(mark->point) ||
-                !isfinite(mark->radius) || mark->radius<2 || mark->radius>8 ||
-                age<-(int64_t)FINALE_WARNING_MS-2 || age>MOON_FALL_MAX_MS+ATTACK_MAX_LATE_MS) {
+            const uint32_t serial=mark->serial&0x7fffffffu;
+            /* Expire from the original deadline even if the next row is lost. */
+            if (bomb->due && (now>=bomb->due || !combat_clock_valid || !finale_warning_owned(bomb)))
+                retire_finale_bomb(bomb);
+            if (!have || !serial || serial>MAX_BOSS_PLAYERS*(1u+LAST_BARRAGE_MS/FINALE_BOMB_INTERVAL_MS) ||
+                serial<finale_warning_seen[slot]) continue;
+            if (mark->serial&0x80000000u) {
+                finale_warning_seen[slot]=serial;
                 retire_finale_bomb(bomb);continue;
             }
+            if (serial==finale_warning_seen[slot] || !encounter_point_valid(mark->point)) continue;
+            const uint32_t left=mark->clock-clock; /* unsigned subtraction handles a 32-bit clock wrap */
+            if (left>FINALE_WARNING_MS && left<0x80000000u) continue;
+            retire_finale_bomb(bomb);
+            finale_warning_seen[slot]=serial;
+            if (!left || left>FINALE_WARNING_MS) continue;
+            *bomb=(FinaleBomb){.serial=serial,.due=now+left};
             memcpy(bomb->point,mark->point,sizeof bomb->point);
-            bomb->due=(ULONGLONG)((int64_t)now-age);bomb->fired=(mark->clock&0x80000000u)!=0;
-            bomb->radius=mark->radius;draw_finale_bomb(bomb);
+            if (!draw_finale_bomb(bomb)) retire_finale_bomb(bomb);
         }
     }
 }
 static void publish_finale_bombs(ULONGLONG now)
 {
-    if (now<finale_warning_next_share) return;
+    if (!api->share_set || now<finale_warning_next_share) return;
     finale_warning_next_share=now+100u;
     for (unsigned batch=0;batch<FINALE_BOMB_LIMIT/3;++batch) {
         FinaleWarningNet packet[3]={0};
         for (unsigned j=0;j<3;++j) {
-            const FinaleBomb *bomb=&last_spell.barrage[batch*3+j];
-            if (!bomb->due) continue;
-            memcpy(packet[j].point,bomb->point,sizeof bomb->point);packet[j].radius=bomb->radius;
-            packet[j].clock=((uint32_t)bomb->due&0x7FFFFFFEu)|1u|(bomb->fired ? 0x80000000u : 0u);
+            const unsigned slot=batch*3+j;
+            const FinaleBomb *bomb=&last_spell.barrage[slot];
+            if (!bomb->due) {
+                if (finale_warning_seen[slot]) packet[j].serial=0x80000000u|finale_warning_seen[slot];
+                continue;
+            }
+            memcpy(packet[j].point,bomb->point,sizeof bomb->point);
+            packet[j].serial=bomb->serial;
+            packet[j].clock=(uint32_t)bomb->due;
         }
+        /* encounter_share_set owns retry and replaces a queued stale row. */
         encounter_share_set(owner,finale_warning_share_key+batch,packet,sizeof packet);
     }
 }
-static bool finale_bomb_native_live(void *system,const FinaleBomb *bomb,ULONGLONG now)
+static void expire_finale_bombs(ULONGLONG now,bool all)
 {
-    if (now-bomb->due>MOON_FALL_MAX_MS+ATTACK_MAX_LATE_MS) return false;
-    uint32_t counter=0;
-    if (!bomb->ticket_count || !read_value(system,PROJECTILE_COUNTER,&counter,sizeof counter)) return true;
-    for (unsigned i=0;i<bomb->ticket_count;++i) {
-        const BoltVisual shot={.ticket=bomb->first_ticket+i,.type=impact_bolts[0],.entity=boss.entity};
-        float point[3];if (bolt_mesh_position(system,counter,&shot,point)) return true;
+    for (unsigned slot=0;slot<FINALE_BOMB_LIMIT;++slot) {
+        FinaleBomb *bomb=&last_spell.barrage[slot];
+        if (!bomb->due || (!all && (now<bomb->due || finale_on_time(now,bomb->due)))) continue;
+        api->log(owner,"[FINALE-CANCEL] epoch=%u serial=%u tick=%llu due=%llu reason=%s",combat_epoch,
+            bomb->serial,(unsigned long long)now,(unsigned long long)bomb->due,all?"end":"late");
+        ++last_spell.skipped_points;
+        retire_finale_bomb(bomb);
+        finale_warning_next_share=0;
     }
-    return false;
 }
 static void tick_finale_bombs(void *system,ULONGLONG now,ULONGLONG age)
 {
-    for (unsigned i=0;i<FINALE_BOMB_LIMIT;++i) {
-        FinaleBomb *bomb=&last_spell.barrage[i];
+    const unsigned points=target_count ? target_count : 1;
+    const unsigned shots=points>2 ? 8u : 10u;
+    /* r79 samples the current number of targets and ring index at LAUNCH,
+     * not when the warning was first placed. The warned position stays fixed. */
+    for (unsigned slot=0;slot<FINALE_BOMB_LIMIT;++slot) {
+        FinaleBomb *bomb=&last_spell.barrage[slot];
         if (!bomb->due || now<bomb->due) continue;
-        if (bomb->fired) {if (!finale_bomb_native_live(system,bomb,now)) retire_finale_bomb(bomb);continue;}
-        if (!attack_window_valid(now,bomb->due)) {retire_finale_bomb(bomb);continue;}
-        uint32_t before=0,after=0;
-        const bool tracked=bolt_pool_verified && read_value(system,PROJECTILE_COUNTER,&before,sizeof before);
-        moon_bombardment_count(system,bomb->point,bomb->wave,false,bomb->shots);
-        bomb->fired=true;
-        if (tracked && read_value(system,PROJECTILE_COUNTER,&after,sizeof after) && after-before<=16u) {
-            bomb->first_ticket=before;bomb->ticket_count=after-before;
+        const FinaleBomb mark=*bomb;
+        const unsigned wave=last_spell.rings%3u;
+        const bool show=finale_warning_owned(&mark);
+        retire_finale_bomb(bomb);
+        finale_warning_next_share=0;
+        if (!finale_locked()) return;
+        if (!show || !impact_rounds_ready || !finale_on_time(now,mark.due)) {
+            ++last_spell.skipped_points;
+            api->log(owner,"[FINALE-CANCEL] epoch=%u serial=%u tick=%llu due=%llu reason=%s",combat_epoch,
+                mark.serial,(unsigned long long)now,(unsigned long long)mark.due,
+                !show?"marker-gone":!impact_rounds_ready?"round-unavailable":"late");
+            continue;
         }
+        ++last_spell.fired_points;
+        api->log(owner,"[FINALE-FIRE] epoch=%u serial=%u tick=%llu lead_ms=%llu wave=%u shots=%u pos=%.3f,%.3f,%.3f",
+            combat_epoch,mark.serial,(unsigned long long)now,(unsigned long long)(now-mark.due+FINALE_WARNING_MS),
+            wave,shots,mark.point[0],mark.point[1],mark.point[2]);
+        const uint32_t epoch=combat_epoch;
+        for (unsigned i=0;i<shots;++i) {
+            if (epoch!=combat_epoch || !finale_locked()) return;
+            moon_drop(system,mark.point,wave,false,shots,i);
+        }
+        if (epoch!=combat_epoch || !finale_locked()) return;
     }
     if (now>=last_spell.next_bomb && finale_can_schedule(age)) {
-        const unsigned points=target_count ? target_count : 1,shots=points>2 ? 8u : 10u;
         const unsigned sequence=last_spell.bombs++;
         const bool tracked=target_count && sequence%3u==2u;
         unsigned slot=0;
+        last_spell.next_bomb=now+FINALE_BOMB_INTERVAL_MS;
+        finale_warning_next_share=0;
         for (unsigned i=0;i<points && i<MAX_BOSS_PLAYERS;++i) {
             while (slot<FINALE_BOMB_LIMIT && last_spell.barrage[slot].due) ++slot;
             if (slot==FINALE_BOMB_LIMIT) break;
-            FinaleBomb *bomb=&last_spell.barrage[slot++];
             const uint32_t seed=sequence*907u+i*911u+(uint32_t)last_spell.start;
             const float angle=.5f*FULL_TURN*spread_sample(seed);
             const float *center=target_count ? targets[i].foot : last_spell.floor;
-            const float offset=tracked ? 0 : 5+4*spread_sample(seed+31u);
-            bomb->point[0]=center[0]+cosf(angle)*offset;bomb->point[1]=center[1]+sinf(angle)*offset;bomb->point[2]=center[2]+.58f;
-            bomb->wave=sequence%3u;bomb->shots=shots;
-            bomb->radius=moon_warning_radius(shots,bomb->wave,false,boss.spell_sequence);
-            bomb->due=now+FINALE_WARNING_MS;draw_finale_bomb(bomb);
+            const float offset=tracked ? 0.f : 5.f+4.f*spread_sample(seed+31u);
+            FinaleBomb mark={.serial=sequence*MAX_BOSS_PLAYERS+i+1,.due=now+FINALE_WARNING_MS,
+                .point={center[0]+cosf(angle)*offset,center[1]+sinf(angle)*offset,center[2]+finale_warning_z}};
+            const bool visible=draw_finale_bomb(&mark);
+            if (!finale_locked()) {retire_finale_bomb(&mark);return;}
+            if (!visible) {
+                retire_finale_bomb(&mark);++last_spell.skipped_points;
+                api->log(owner,"[FINALE-CANCEL] epoch=%u batch=%u slot=%u reason=no-warning",combat_epoch,sequence,i);
+                continue;
+            }
+            last_spell.barrage[slot]=mark;
+            finale_warning_seen[slot++]=mark.serial;
+            ++last_spell.warnings;
+            api->log(owner,"[FINALE-WARN] epoch=%u serial=%u batch=%u tick=%llu due=%llu pos=%.3f,%.3f,%.3f",
+                combat_epoch,mark.serial,sequence,(unsigned long long)now,(unsigned long long)mark.due,
+                mark.point[0],mark.point[1],mark.point[2]);
         }
-        last_spell.next_bomb=now+FINALE_BOMB_INTERVAL_MS;
     }
     publish_finale_bombs(now);
+}
+static void tick_finale_barrage(void *system,ULONGLONG now,ULONGLONG age)
+{
+    if (age>=LAST_BARRAGE_MS || last_spell.waiting_target || last_spell.descend_until ||
+        last_spell.pulse_sent || !finale_locked()) return;
+    if (now>=last_spell.next_ring) {
+        const uint32_t epoch=combat_epoch;
+        static const unsigned elements[FINALE_LAYERS]={EARTH,WOOD,WATER,FIRE};
+        const unsigned ring=last_spell.rings++;
+        last_spell.next_ring=now+FINALE_RING_INTERVAL_MS;
+        unsigned emitted=0;
+        for (unsigned layer=0;layer<FINALE_LAYERS;++layer) {
+            const float origin[3]={last_spell.floor[0],last_spell.floor[1],last_spell.floor[2]+finale_layer_z[layer]};
+            const uint32_t type=usable_spell(elements[(layer+ring)%FINALE_LAYERS]);
+            for (unsigned ray=0;ray<FINALE_RAYS;++ray) {
+                if (!type || !finale_ray_enabled(layer,ring,ray)) continue;
+                const float angle=ring_angle(ray,FINALE_RAYS,.19f*ring+.12f*layer);
+                fire_polar(system,type,origin,angle,-.015f-.042f*layer);
+                ++emitted;
+                if (!last_spell.start || epoch!=combat_epoch || encounter_over || combat_authority_lost ||
+                    api->is_authority(owner,last_spell.entity)!=1) return;
+            }
+            if (!finale_locked()) return;
+        }
+        api->log(owner,"[FINALE-RING] epoch=%u ring=%u tick=%llu age=%llu emitted=%u",
+            combat_epoch,ring,(unsigned long long)now,(unsigned long long)age,emitted);
+        if (!(last_spell.rings%3u)) InterlockedExchange(&pending_shot,4);
+    }
+    tick_finale_bombs(system,now,age);
 }

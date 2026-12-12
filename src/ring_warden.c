@@ -54,6 +54,7 @@ static HfRef purple_barrier_resource;
 #define HARVESTER_BUBBLE purple_barrier_resource
 #define SHIELD_IMPACT_UNIT "codex/ring_warden/effect/shield_impact"
 enum { BOLT_PATTERN_COUNT = 3, BOLT_MESH_LIMIT = 640, SHIELD_FLASH_LIMIT = 4, FINALE_BOMB_LIMIT = 24, SMALL_STONE_LIMIT = MAX_SMALL_STONES, MAX_BOSS_PLAYERS = 8 };
+#include "finale_rules.h"
 static const float engagement_range = 150.0f;
 static const uint64_t engagement_share_key = UINT64_C(0x7061746368616767);
 static const float shield_radius = 4.20f, shield_damage_scale = .85f;
@@ -257,17 +258,20 @@ typedef struct {
 
 typedef struct {
     float point[3];
-    uint32_t warning;
+    uint32_t warning,serial;
     ULONGLONG due;
-    uint32_t first_ticket,ticket_count,wave,shots;
-    float radius;
-    bool fired;
+    void *object,*world; /* equality tokens only; resolve live objects before use */
 } FinaleBomb;
 
 typedef struct {
     ULONGLONG start, descend_until, next_ring, next_bomb, pulse_at, flash_at, blind_at, next_finish;
     float floor[3];
     float anchor[3];
+    uint32_t epoch,entity,network,unit;
+    void *world,*object;
+    ULONGLONG waiting_log,landing_started,refresh_target;
+    bool waiting_target;
+    unsigned warnings,fired_points,skipped_points,impacts;
     FinaleHit hit;
     FinaleBomb barrage[FINALE_BOMB_LIMIT];
     uint32_t blind_entities[MAX_BOSS_PLAYERS];
@@ -308,6 +312,7 @@ static int encounter_share_set(HfMod *,uint64_t,const void *,uint32_t);
 static uint32_t encounter_share_get(HfMod *,uint64_t,void *,uint32_t);
 static void assassination_force_complete(void);
 static unsigned remote_finale_stage;
+static uint32_t remote_finale_tick;
 typedef struct {
     uint32_t entity;
     float foot[3];
@@ -483,7 +488,6 @@ static uint32_t flight_sequence,remote_flight_sequence;
 static bool remote_flight_received;
 static volatile LONG remote_flight_active;
 static volatile LONG remote_flight_z;
-static volatile LONG locked_position[3];
 static volatile LONG pending_cue;
 static volatile LONG pending_shot;
 static volatile LONG pose_logged;
@@ -832,7 +836,7 @@ static void clear_boss(void)
     if (boss.entity != INVALID_ENTITY) api->log(owner, "Boss encounter ended, entity %08x", boss.entity);
     if (last_spell.start && api->share_set) encounter_share_set(owner, finale_share_key, NULL, 0);
     if (api->share_set && host_mission()) encounter_share_set(owner, engagement_share_key, NULL, 0);
-    remote_finale_stage = 0;
+    remote_finale_stage=remote_finale_tick=0;
     clear_finale_visuals();
     clear_regular_moons(true);
     clear_arsenal();
@@ -1549,6 +1553,7 @@ static void toggle_unit_hit_actors(uint32_t unit, bool enabled)
 }
 
 #include "boss_motion_impl.h"
+#include "finale_pose.h"
 #include "familiar_root.h"
 
 #include "motion_audit.h"
@@ -1556,6 +1561,8 @@ static void toggle_unit_hit_actors(uint32_t unit, bool enabled)
 static void move_object(void *motion, uint32_t index, float dt, uint64_t r9, uint64_t s5, uint64_t s6)
 {
     const BossMotionTick boss_step=boss_motion_begin(motion,index,dt);
+    BossMotionBinding descending;
+    const bool was_finale=finale_motion_begin(motion,index,dt,&descending);
 #if PATCHOULI_DIAGNOSTICS
     const MotionAudit trace = audit_motion_begin(motion,index,dt);
 #endif
@@ -1605,10 +1612,8 @@ static void move_object(void *motion, uint32_t index, float dt, uint64_t r9, uin
         return;
     }
     if (!motion_matches(manager->descriptors, index)) return;
-    if (InterlockedCompareExchange(&finale_lock, 0, 0)) {
-        LONG coordinates[3];
-        for (unsigned i = 0; i < 3; ++i) coordinates[i] = InterlockedCompareExchange(&locked_position[i], 0, 0);
-        memcpy(result, coordinates, sizeof coordinates);
+    if (InterlockedCompareExchange(&finale_lock,0,0)) {
+        if (was_finale) finale_motion_commit(&descending,manager,index);
         return;
     }
     boss_motion_commit(&boss_step,manager,index);
@@ -1832,7 +1837,11 @@ static void apply_boss_pose(void *object)
 static void apply_flight_root(uint32_t unit)
 {
     if (!set_local_position || !unit || !node_position || !unit_resource_name ||
-        unit_resource_name(unit) != unit_resource || InterlockedCompareExchange(&finale_lock,0,0)) return;
+        unit_resource_name(unit) != unit_resource) return;
+    if (InterlockedCompareExchange(&finale_lock,0,0)) {
+        finale_apply_root(unit);
+        return;
+    }
     const bool local = InterlockedCompareExchange(&hover_motion_index,0,0)!=0;
     if (!local && !InterlockedCompareExchange(&remote_flight_active,0,0)) return;
     const LONG packed = local ? InterlockedCompareExchange(&hover_altitude,0,0) :
@@ -1865,7 +1874,9 @@ _Static_assert(sizeof(FlightSnapshot)<=HF_SHARE_VALUE_MAX,"flight snapshot too l
 static void sync_flight_height(ULONGLONG now)
 {
     if (host_simulates_boss()) {
-        if (last_spell.start) {
+        /* During the descent and the barrage publish the measured root as
+         * usual, never the altitude that the host has only requested. */
+        if (last_spell.finishing || (last_spell.start && !finale_owner())) {
             if (next_flight_share && api->share_set) encounter_share_set(owner,flight_share_key,NULL,0);
             next_flight_share=0;
         } else if (boss.hover_initialized && now>=next_flight_share && api->share_set) {
@@ -2019,45 +2030,47 @@ static void share_finale(unsigned stage)
     if (!event_tick) return;
     FinaleSync sync = {.stage=stage,.host_tick=(uint32_t)event_tick};
     memcpy(sync.floor,last_spell.floor,sizeof sync.floor);
-    if (stage == 1) sync.floor[2] = fmaxf(last_spell.floor[2] + .72f, last_spell.anchor[2] - 1.05f);
+    if (stage == 1) sync.floor[2] += finale_circle_z;
     encounter_share_set(owner,finale_share_key,&sync,sizeof sync);
 }
 
 static bool begin_last_spell(FinaleHit hit, ULONGLONG now)
 {
-    if (last_spell.start || !original_apply_damage) return false;
+    NativeIdentity id;
     float position[3];
-    if (!entity_position(boss.entity, position)) return false;
-    const HfHealthManager *manager = hf_global_HealthManager(owner);
-    void *records = NULL;
-    const int32_t held = 1;
-    if (!read_value(manager, offsetof(HfHealthManager, records), &records, sizeof records) || !records ||
-        api->write((uintptr_t)records + (size_t)boss.health_index * 0x1B8 + 0x14, &held, sizeof held)) return false;
-    const float ground = boss.has_target ? boss.hover_target[2] : position[2] - 2.7f;
-    const float landing = ground + .35f;
-    const ULONGLONG descent = (ULONGLONG)clampf(fabsf(position[2]-landing)*150.0f,300.0f,3200.0f);
-    for (unsigned i = 0; i < 3; ++i) {
-        hit.hit_offset[i] = isfinite(hit.hit_offset[i]) ? clampf(hit.hit_offset[i] - position[i], -2.7f, 2.7f) : 0;
-        LONG packed;
-        memcpy(&packed, &position[i], sizeof packed);
-        InterlockedExchange(&locked_position[i], packed);
-    }
-    last_spell = (LastSpell){.start = now, .descend_until=now+descent,
-                             .next_ring = now + descent + 370u, .next_bomb = now + descent + 540u,
-                             .floor = {position[0], position[1], ground},
-                             .anchor = {position[0], position[1], position[2]}, .hit = hit};
-    InterlockedExchange(&finale_lock, 1);
+    uintptr_t hp,max,life;
+    if (last_spell.start || !original_apply_damage || !combat_epoch || encounter_over ||
+        !host_simulates_boss() || !native_identity(boss.entity,boss_resource,boss.network,0,NULL,&id) ||
+        !unit_resource_name || unit_resource_name(id.unit)!=unit_resource ||
+        !entity_position(boss.entity,position) || !boss_health_addresses(&hp,&max,&life)) return false;
+    void *object=unit_from_handle(id.unit);
+    if (!object) return false;
+    const int32_t held=1;
+    if (api->write(hp,&held,sizeof held)) return false;
+    for (unsigned i=0;i<3;++i)
+        hit.hit_offset[i]=isfinite(hit.hit_offset[i]) ? clampf(hit.hit_offset[i]-position[i],-2.7f,2.7f) : 0;
+    last_spell=(LastSpell){.start=now,.epoch=combat_epoch,.entity=id.entity,.unit=id.unit,.network=id.network,
+        .object=object,.world=id.world,.waiting_target=true,.next_bomb=UINT64_MAX,
+        .floor={position[0],position[1],position[2]},.anchor={position[0],position[1],position[2]},.hit=hit};
+    InterlockedExchange(&finale_lock,1);
+    /* Reacquire on a mission tick if the lethal hit arrived between targets. */
+    float foot[3];
+    if (boss.has_target && boss.target && boss.target!=INVALID_ENTITY &&
+        living_avatar(boss.target) && entity_position(boss.target,foot))
+        finale_lock_floor(foot[2],now);
     boss.shield = 0;
     boss.casting = boss.preparing_bolt = false;
     boss.waves_remaining = 0;
-    boss.turn_locked_until = now + descent + LAST_EXIT_MS;
+    boss.turn_locked_until=UINT64_MAX;
     music_stream_enter_final();
     InterlockedExchange(&pending_cue, PHASE_CUE);
     pose_signal(6, now);
     clear_regular_moons(true);
     clear_meteor_warnings();
     clear_familiar(host_mission());
-    api->log(owner, "Boss finale descending from %.2f to %.2f",position[2],landing);
+    clear_motion_navigation();
+    api->log(owner,"[FINALE-START] epoch=%u entity=%08x pos=%.3f,%.3f,%.3f target_pending=%u regular_waves=%u",
+             combat_epoch,id.entity,position[0],position[1],position[2],(unsigned)last_spell.waiting_target,boss.waves_remaining);
     return true;
 }
 
@@ -3038,6 +3051,14 @@ static void moon_impact(HfMod *mod, const HfExplosionEvent *event, void *user)
     (void)mod;
     (void)user;
     if (!event->type || (event->type != impact_blasts[0] && event->type != impact_blasts[1]) || boss.entity == INVALID_ENTITY) return;
+    if (last_spell.start && finale_owner() && encounter_point_valid(event->position)) {
+        /* HF_ON_EXPLOSION reports a native request, not confirmed damage.
+         * There is no projectile ticket on this event. Do not guess a batch. */
+        if (event->type==impact_blasts[0]) ++last_spell.impacts;
+        api->log(owner,"[FINALE-IMPACT] epoch=%u tick=%llu type=%s source=%08x owner=%08x pos=%.3f,%.3f,%.3f",
+            combat_epoch,(unsigned long long)GetTickCount64(),event->type==impact_blasts[0]?"moon":"meteor",
+            event->source,event->owner,event->position[0],event->position[1],event->position[2]);
+    }
     if (event->type==impact_blasts[1]) finish_meteor_warning(event->position);
     for (unsigned i = 0; i < sizeof moon_rings / sizeof moon_rings[0]; ++i) {
         if (moon_rings[i].unit) continue;
@@ -3092,6 +3113,7 @@ static void update_finale_flash(ULONGLONG now)
 }
 
 static void clear_finale_warning_rows(void);
+static void retire_finale_bomb(FinaleBomb *bomb);
 
 static void clear_finale_visuals(void)
 {
@@ -3102,8 +3124,7 @@ static void clear_finale_visuals(void)
     remove_visual_unit(last_beam, finale_beam_resource);
     last_circle = last_beam = 0;
     for (unsigned i = 0; i < FINALE_BOMB_LIMIT; ++i) {
-        remove_visual_unit(last_spell.barrage[i].warning, finale_seal_resource);
-        last_spell.barrage[i] = (FinaleBomb){0};
+        retire_finale_bomb(&last_spell.barrage[i]);
     }
 }
 
@@ -3111,18 +3132,27 @@ static void sync_finale_bombs(ULONGLONG now);
 
 static void sync_finale(ULONGLONG now)
 {
-    if (!api->share_get) return;
-    FinaleSync sync = {0};
-    if (encounter_share_get(owner,finale_share_key,&sync,sizeof sync) != sizeof sync ||
-        (sync.stage < 1 || sync.stage > 4)) {
-        if (remote_finale_stage) clear_finale_visuals();
-        remote_finale_stage = 0;
+    if (!api->share_get || combat_authority_lost || !combat_epoch || host_simulates_boss()) return;
+    FinaleSync sync={0};
+    const uint32_t host_now=combat_host_tick(now);
+    const bool available=encounter_share_get(owner,finale_share_key,&sync,sizeof sync)==sizeof sync &&
+        sync.stage>=1 && sync.stage<=4 && encounter_point_valid(sync.floor);
+    /* Expire a stalled stage-one row even if the next transition was lost.
+     * Keep the stage number to prevent a delayed packet from replaying it. */
+    if (remote_finale_stage==1 && combat_clock_valid &&
+        (int32_t)(host_now-remote_finale_tick)>=LAST_BARRAGE_MS &&
+        (!available || sync.stage==1)) {
+        clear_finale_visuals();return;
+    }
+    if (!available || sync.stage<remote_finale_stage ||
+        (sync.stage>=3 && remote_finale_stage>=3 && sync.stage!=remote_finale_stage)) {
+        if (remote_finale_stage==1) sync_finale_bombs(now);
         return;
     }
-    for (unsigned i=0; i<3; ++i) if (!isfinite(sync.floor[i]) || fabsf(sync.floor[i]) > 100000) return;
-    if (remote_finale_stage != sync.stage) {
-        if (sync.stage == 1 || sync.stage == 2) clear_finale_visuals();
-        remote_finale_stage = sync.stage;
+    if (sync.stage==1 && combat_clock_valid && (int32_t)(host_now-sync.host_tick)>=LAST_BARRAGE_MS) return;
+    if (remote_finale_stage!=sync.stage) {
+        if (sync.stage==1 || remote_finale_stage==1) clear_finale_visuals();
+        remote_finale_stage=sync.stage;remote_finale_tick=sync.host_tick;
         if (sync.stage == 1) {
             music_stream_enter_final();
             InterlockedExchange(&pending_cue,PHASE_CUE);
@@ -3532,26 +3562,31 @@ static uint32_t usable_spell(unsigned element)
 
 #include "attack_timeline.h"
 
+/* Only the native trajectory math is shared. Scheduling and player
+ * counts are owned independently by regular moons and the Last Spell. */
+static void moon_drop(void *system,const float center[3],unsigned wave,bool scattered,unsigned count,unsigned i)
+{
+    const float angle = 2.39996323f * i + 0.47f * wave;
+    const float radius=moon_impact_radius(i,count,wave,scattered,boss.spell_sequence);
+    const float offset_x = cosf(angle) * radius, offset_y = sinf(angle) * radius;
+    const float start[3] = {center[0] + 1.45f * offset_x + .10f * cosf(angle),
+                            center[1] + 1.45f * offset_y + .10f * sinf(angle), center[2] + 8.1f + .38f * (i % 4u)};
+    const float impact[3] = {center[0] + offset_x, center[1] + offset_y, center[2] - 0.85f};
+    float ray[3];
+    const float length = hypotf(horizontal_range(start, impact), impact[2] - start[2]);
+    for (unsigned axis = 0; axis < 3; ++axis) ray[axis] = (impact[axis] - start[axis]) / length;
+    if (impact_rounds_ready) fire_round(system, impact_bolts[0], start, ray);
+}
+
 static void moon_bombardment_count(void *system,const float center[3],unsigned wave,bool scattered,unsigned count)
 {
-    for (unsigned i = 0; i < count; ++i) {
-        const float angle = 2.39996323f * i + 0.47f * wave;
-        const float radius=moon_impact_radius(i,count,wave,scattered,boss.spell_sequence);
-        const float offset_x = cosf(angle) * radius, offset_y = sinf(angle) * radius;
-        const float start[3] = {center[0] + 1.45f * offset_x + .10f * cosf(angle),
-                                center[1] + 1.45f * offset_y + .10f * sinf(angle), center[2] + 8.1f + .38f * (i % 4u)};
-        const float impact[3] = {center[0] + offset_x, center[1] + offset_y, center[2] - 0.85f};
-        float ray[3];
-        const float length = hypotf(horizontal_range(start, impact), impact[2] - start[2]);
-        for (unsigned axis = 0; axis < 3; ++axis) ray[axis] = (impact[axis] - start[axis]) / length;
-        if (impact_rounds_ready) fire_round(system, impact_bolts[0], start, ray);
-    }
+    for (unsigned i=0;i<count && !last_spell.start;++i)
+        moon_drop(system,center,wave,scattered,count,i);
 }
 
 static void moon_bombardment(void *system, const float center[3], unsigned wave, bool scattered)
 {
-    const unsigned count=last_spell.start ? 16u : 5u;
-    moon_bombardment_count(system,center,wave,scattered,count);
+    moon_bombardment_count(system,center,wave,scattered,5u);
 }
 
 typedef struct {
@@ -3868,7 +3903,6 @@ static void finish_last_spell(ULONGLONG now)
 {
     if (!last_spell.finishing) {
         last_spell.finishing = true;
-        /* 决死阶段结束：立即确认 native hunt 目标，避免只清 boss 不结算。 */
         /* Native completion is queued only after confirmed death. */
         release_boss_pose();
     }
@@ -3908,53 +3942,34 @@ static void finish_last_spell(ULONGLONG now)
 
 static void tick_last_spell(ULONGLONG now)
 {
-    if (last_spell.descend_until) {
-        const float t=clampf((float)(now-last_spell.start)/(float)(last_spell.descend_until-last_spell.start),0,1);
-        const float h=t*t*(3-2*t);
-        const float z=last_spell.anchor[2]+h*(last_spell.floor[2]+.35f-last_spell.anchor[2]);
-        LONG bits;
-        memcpy(&bits,&z,sizeof bits);
-        InterlockedExchange(&locked_position[2],bits);
-        if (t<1) return;
-        last_spell.anchor[2]=z;
-        last_spell.start=last_spell.descend_until;
-        last_spell.descend_until=0;
+    if (!finale_owner()) return;
+    if (last_spell.finishing) {finish_last_spell(now);return;}
+    const bool descending=last_spell.waiting_target || last_spell.descend_until;
+    const bool landed=finale_pose_tick(now);
+    if (last_spell.waiting_target || last_spell.descend_until || !finale_locked() || now<last_spell.start) return;
+    if (descending) {
         share_finale(1);
-        api->log(owner,"Boss finale began at player height, barrage %u ms",LAST_BARRAGE_MS);
+        api->log(owner,"Boss finale began at measured player height, barrage %u ms",LAST_BARRAGE_MS);
     }
-    const ULONGLONG age = now - last_spell.start;
-    if (age < LAST_BARRAGE_MS) {
-        if (!last_circle) {
-            const float height = fmaxf(last_spell.floor[2] + .72f, last_spell.anchor[2] - 1.05f);
-            const float base[3] = {last_spell.floor[0], last_spell.floor[1], height};
-            last_circle = ground_visual(finale_seal_resource,base,9.0f,true);
-            if (last_circle) api->log(owner, "Boss finale seal spawned, world height %.2f, anchor %.2f", height,last_spell.anchor[2]);
+    const ULONGLONG age=now-last_spell.start;
+    if (age<LAST_BARRAGE_MS) {
+        if (!last_circle && landed) {
+            const float base[3]={last_spell.floor[0],last_spell.floor[1],last_spell.floor[2]+finale_circle_z};
+            last_circle=ground_visual(finale_seal_resource,base,9.f,true);
         }
-        void *system = hf_global_ProjectileSystem(owner);
-        uint8_t running = 0;
-        if (fire_projectile && read_value(system, offsetof(HfProjectileSystem, running), &running, sizeof running) &&
-            running == 1) {
-            if (now >= last_spell.next_ring) {
-                static const float heights[] = {.36f, 1.20f, 2.29f, 3.80f};
-                static const unsigned elements[] = {EARTH, WOOD, WATER, FIRE};
-                for (unsigned layer = 0; layer < 4; ++layer) {
-                    const float origin[3] = {last_spell.floor[0],last_spell.floor[1],last_spell.floor[2]+heights[layer]};
-                    for (unsigned ray = 0; ray < 38; ++ray) {
-                        if (!finale_ray_enabled(layer,last_spell.rings,ray)) continue;
-                        const float angle = ring_angle(ray,38,.19f*last_spell.rings);
-                        fire_polar(system,usable_spell(elements[(layer+last_spell.rings)%4]),origin,angle,
-                                   -.015f-.042f*layer);
-                    }
-                }
-                ++last_spell.rings;
-                last_spell.next_ring = now + 425u;
-                if (!(last_spell.rings % 3u)) InterlockedExchange(&pending_shot,4);
-            }
-            tick_finale_bombs(system,now,age);
+        void *system=hf_global_ProjectileSystem(owner);
+        uint8_t running=0;
+        if (landed && fire_projectile &&
+            read_value(system,offsetof(HfProjectileSystem,running),&running,sizeof running) && running==1)
+            tick_finale_barrage(system,now,age);
+        else {
+            /* Never restart the 30 s window or replay an overdue batch. */
+            expire_finale_bombs(now,false);
+            publish_finale_bombs(now);
         }
-        if (age + 450u >= LAST_BARRAGE_MS && last_circle && set_local_scale) {
-            const float radius = .25f + 8.75f*(float)(LAST_BARRAGE_MS-age)/450;
-            const float scale[] = {radius,radius,radius};
+        if (age+450u>=LAST_BARRAGE_MS && last_circle && set_local_scale) {
+            const float radius=.25f+8.75f*(float)(LAST_BARRAGE_MS-age)/450;
+            const float scale[]={radius,radius,radius};
             set_local_scale(last_circle,0,scale);
         }
         return;
@@ -3962,6 +3977,10 @@ static void tick_last_spell(ULONGLONG now)
     if (!last_spell.pulse_sent) {
         last_spell.pulse_sent = true;
         last_spell.pulse_at = now;
+        expire_finale_bombs(now,true);
+        api->log(owner,"[FINALE-END] epoch=%u tick=%llu elapsed=%llu rings=%u batches=%u warnings=%u launches=%u canceled=%u moon_requests=%u",
+            combat_epoch,(unsigned long long)now,(unsigned long long)age,last_spell.rings,last_spell.bombs,
+            last_spell.warnings,last_spell.fired_points,last_spell.skipped_points,last_spell.impacts);
         clear_finale_visuals();
         last_beam = ground_visual(finale_beam_resource, last_spell.floor, 1.0f, true);
         collect_finale_victims();
@@ -4378,6 +4397,9 @@ static void tick(HfMod *mod, float dt, void *user)
     }
     tick_combat_transport(now);
     if (combat_authority_lost) {
+        if (InterlockedExchange(&finale_lock,0) || remote_finale_stage) {
+            clear_finale_visuals();remote_finale_stage=remote_finale_tick=0;
+        }
         if (familiar_echo_unit) familiar_remove_echo();
         clear_finale_blind_visual();return;
     }
@@ -4435,7 +4457,7 @@ static void tick(HfMod *mod, float dt, void *user)
                 boss.hover_initialized = true;
             }
             face_player(position, dt, now);
-            steer_boss(position, dt);
+            if (!last_spell.start) steer_boss(position, dt);
             if (!last_spell.start) {
                 const uint32_t unit=entity_unit(boss.entity);
                 apply_flight_root(unit);
@@ -4452,12 +4474,15 @@ static void tick(HfMod *mod, float dt, void *user)
     } else {
         InterlockedExchange(&hover_motion_index, 0);
         sync_finale(now);
-        sync_regular_moons(now);
+        if (remote_finale_stage) clear_regular_moons(false);
+        else sync_regular_moons(now);
     }
     sync_flight_height(now);
     if (last_spell.start && host_simulates_boss()) {
         clear_small_stones(true);
-        if (!last_spell.finishing && now >= last_spell.next_bomb) boss.has_target = select_target(last_spell.anchor,boss.hover_target);
+        if (!last_spell.finishing && !last_spell.pulse_sent && !last_spell.waiting_target &&
+            now>=last_spell.next_bomb && finale_owner())
+            boss.has_target=select_target(last_spell.anchor,boss.hover_target);
         if (shield_phase) {
             remove_phase_shield();
             shield_phase = 0;
