@@ -2,8 +2,8 @@
   "format": 1,
   "id": "codex.illuminate-ring-warden",
   "name": "帕秋莉·诺蕾姬 / Patchouli Knowledge",
-  "version": "0.8.11-rc.36",
-  "description": "帕秋莉 Boss rc.36。决死确认原地落位后开始，还原 r79 四层弹幕与定点预警。待实机验证。",
+  "version": "0.8.11-rc.37",
+  "description": "帕秋莉 Boss rc.37。修复独立斩杀目标登记，核对击败后的任务进度。保留 rc.36 战斗和素材，待实机验证。",
   "gameplay": true,
   "code": {
     "dll": "ring_warden.dll",

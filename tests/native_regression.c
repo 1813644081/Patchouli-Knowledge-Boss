@@ -372,7 +372,12 @@ int main(void)
     api=&mock;
     test_collision_probe_records();
     assassination_target_offset=0x998;
-    assassination_stock_target=0x1111;
+    assassination_stock_target=hunt_stock_kind;
+    mock.size=sizeof mock;const HfApi *scope_api=&mock;owner=(HfMod *)&scope_api;
+    mock.global=fixture_global;mock.game_state=fixture_state;
+    fixture_mode.mission=fixture_mission;memcpy(fixture_mission+0x14,&(uint32_t){1},4);
+    assassination_installed=assassination_records_ready=true;
+    assassination_selected=assassination_row=62;assassination_marker=77;assassination_spawned_target=42;
     unit_resource=0x2222;
     uint8_t *first=VirtualAlloc(NULL,4096,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
     uint8_t *second=VirtualAlloc(NULL,4096,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
@@ -391,7 +396,11 @@ int main(void)
     assert(assassination_set_target_filter(false));
     assert(VirtualProtect(second,4096,PAGE_READONLY,&old));
     unsigned before=writes;
+    /* Read-only data outside this hunt stays untouchable. The SDK write and
+     * protection-restore path in a selected hunt is covered separately. */
+    assassination_selected=UINT32_MAX;
     assert(!assassination_set_target_filter(true));
+    assassination_selected=62;
     assert(writes==before);
     assert(VirtualProtect(second,4096,PAGE_READWRITE,&old));
     uint64_t unrelated=0x3333;
@@ -399,6 +408,11 @@ int main(void)
     assert(!assassination_set_target_filter(true));
     assert(writes==before);
 
+    assassination_installed=assassination_records_ready=false;
+    assassination_marker=assassination_spawned_target=0;
+    assassination_selected=assassination_row=UINT32_MAX;
+    fixture_mode.mission=NULL;memset(fixture_mission,0,sizeof fixture_mission);
+    mock.size=0;mock.global=NULL;mock.game_state=NULL;owner=NULL;
     combat_epoch=19;
     NativeProp *prop=&native_props[3];
     prop->entity=42;prop->unit=12;prop->anchor=13;prop->visual=14;
@@ -550,9 +564,11 @@ int main(void)
     assert(tracked_hook(owner,0x2000,(void *)fixture_motion,&hook_original));
     rollback_core_hooks();assert(unhook_calls==64 && !installed_direct_hook_count && !runtime_core_ready);
     uint32_t host_flags=1;memcpy(fixture_mission+0x14,&host_flags,4);
-    HfRef objective_type=UINT64_C(0x52B7F9E280503F1D);
-    void *objective_descriptor=&objective_type;
-    assassination_stage_context=&objective_descriptor;
+    uint8_t objective_type[16]={0};
+    memcpy(objective_type,&hunt_objective_kind,8);memcpy(objective_type+8,&(uint32_t){77},4);
+    uint32_t objective_stage=1;
+    void *objective_descriptor[]={objective_type,&objective_stage};
+    hunt_bound=(HuntBinding){.generation=12,.marker=77,.entity=42,.unit=123};
     assassination_stage_original=fixture_stage;
     assassination_installed=assassination_target_bound=true;
     assassination_selected=assassination_row=3;
@@ -560,13 +576,14 @@ int main(void)
     assassination_spawned_target=assassination_complete_victim=42;
     assassination_marker=assassination_pending_marker=77;
     assassination_run_generation=12;assassination_pending_generation=11;
-    assassination_flush_complete();assert(!completed_stages && !assassination_complete_pending);
+    assassination_flush_complete(&objective_descriptor);assert(!completed_stages && !assassination_complete_pending);
     assassination_complete_pending=true;assassination_pending_generation=12;
     assassination_complete_victim=43;
-    assassination_flush_complete();assert(!completed_stages && !assassination_complete_pending);
+    assassination_flush_complete(&objective_descriptor);assert(!completed_stages && !assassination_complete_pending);
     assassination_complete_pending=true;assassination_complete_victim=42;
-    assassination_flush_complete();assert(completed_stages==1 && assassination_complete);
-    assassination_flush_complete();assert(completed_stages==1);
+    assassination_flush_complete(&objective_descriptor);assert(completed_stages==1 && hunt_stage_submitted && !assassination_complete);
+    objective_stage=2;hunt_observe_submission(&objective_descriptor);assert(assassination_complete);
+    assassination_flush_complete(&objective_descriptor);assert(completed_stages==1);
     clear_terrain_queries();
     const ULONGLONG query_time=GetTickCount64();
     terrain_queries[0]=(TerrainQuery){.state=1,.generation=terrain_query_generation,.key=0x1001,.started=query_time,

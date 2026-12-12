@@ -43,10 +43,11 @@ static bool assassination_publication_fault;
  * is being delivered; calling stage 2 from that callback was the last unsafe
  * operation before the standalone crash. */
 static bool assassination_complete_pending;
+static _Thread_local bool hunt_submitting;
+static bool hunt_stage_submitted,hunt_stage_reported;
+static ULONGLONG hunt_confirmation_due;
 static uint32_t assassination_complete_victim;
 static uint32_t assassination_run_generation,assassination_pending_generation,assassination_pending_marker;
-static void *assassination_stage_context; /* callback-scoped; never retained across frames */
-static void assassination_flush_complete(void);
 static ULONGLONG assassination_retry;
 static bool assassination_layout_logged;
 static uint32_t assassination_template_row, assassination_map_row, assassination_donor_level;
@@ -62,26 +63,6 @@ static HfRef assassination_stock_target;
 static size_t assassination_target_offset=0x998;
 static uint32_t assassination_spawned_target;
 static uintptr_t assassination_objective_record(HfRef resource);
-static bool assassination_set_target_filter(bool enabled)
-{
-    const uintptr_t record=assassination_objective_record(UINT64_C(0x52B7F9E280503F1D));
-    const uintptr_t at=record+assassination_target_offset;
-    HfRef previous=0;
-    const bool readable=record && read_value((void *)record,assassination_target_offset,&previous,8);
-    if (!readable || (previous!=assassination_stock_target && previous!=unit_resource)) {
-        static unsigned reported;
-        if (reported++<6) api->log(owner,"[AS-HUNT-FILTER] %s record=%p offset=%zu previous=%016llx stock=%016llx unit=%016llx",readable ? "reference-conflict" : "record-read-failed",(void*)record,assassination_target_offset,(unsigned long long)previous,(unsigned long long)assassination_stock_target,(unsigned long long)unit_resource);
-        return false;
-    }
-    const HfRef target=enabled ? unit_resource : assassination_stock_target;
-    if (previous==target) return true;
-    MEMORY_BASIC_INFORMATION memory;
-    if (!VirtualQuery((void *)at,&memory,sizeof memory) || memory.State!=MEM_COMMIT ||
-        (memory.Protect&(PAGE_GUARD|PAGE_NOACCESS)) ||
-        !(memory.Protect&(PAGE_READWRITE|PAGE_WRITECOPY|PAGE_EXECUTE_READWRITE|PAGE_EXECUTE_WRITECOPY)) ||
-        memory.RegionSize<8u || at-(uintptr_t)memory.BaseAddress>memory.RegionSize-8u) return false;
-    return api->write(at,&target,8)==0;
-}
 static uint32_t assassination_marker;
 static float assassination_anchor[3];
 static bool assassination_anchor_ready,assassination_target_requested,assassination_target_bound;
@@ -114,9 +95,11 @@ static void assassination_place_monolith(void *spawn)
 
 static bool native_assassination_active(void)
 {
-    return assassination_installed && !assassination_publication_fault && assassination_selected==assassination_row;
+    return assassination_installed && assassination_row!=UINT32_MAX &&
+        !assassination_publication_fault && assassination_selected==assassination_row;
 }
 
+#include "native_hunt_filter.h"
 #include "native_hunt_target.h"
 
 static uint8_t assassination_availability(const uint8_t *row,uint32_t area,uint32_t variant,uint32_t operation,uint8_t dynamic)
@@ -444,7 +427,8 @@ static uint64_t assassination_native_spawn(void *manager,uint32_t entity,uint64_
             api->log(owner,"[SPAWN-GUARD] null resource suppressed, entity %08x info %p",entity,(void*)info);
         return 0;
     }
-    if (native_assassination_active() && resource==UINT64_C(0x52B7F9E280503F1D)) {
+    if (native_assassination_active() && resource==hunt_objective_kind &&
+        (!assassination_marker || assassination_marker==entity)) {
         float point[3];bool valid=read_value(info,0x38,point,sizeof point);
         for (unsigned a=0;a<3 && valid;++a) valid=isfinite(point[a]) && fabsf(point[a])<=100000;
         assassination_marker=entity;
@@ -465,88 +449,140 @@ static uint64_t assassination_native_spawn(void *manager,uint32_t entity,uint64_
     return assassination_native_spawn_original(manager,entity,resource,info,s5,s6);
 }
 
-static bool assassination_context(void *ctx)
+/* A behaviour context is valid only for the native callback that supplied it. */
+static bool assassination_context(void *ctx,uint32_t *marker)
 {
-    const void *descriptor;
-    HfRef resource;
+    const void *descriptor=NULL;
+    HfRef resource=0;
     return read_value(ctx,0,&descriptor,sizeof descriptor) &&
-        read_value(descriptor,0,&resource,sizeof resource) && resource==UINT64_C(0x52B7F9E280503F1D);
+        read_value(descriptor,0,&resource,8) && resource==hunt_objective_kind &&
+        read_value(descriptor,8,marker,4) && *marker && *marker!=INVALID_ENTITY;
 }
 
 static void assassination_stage(void *ctx,uint32_t id,uint32_t stage)
 {
-    const bool scoped=id==412 && native_assassination_active() && assassination_context(ctx);
+    uint32_t marker=0;
+    const bool scoped=id==412 && native_assassination_active() && assassination_context(ctx,&marker) &&
+        (!assassination_marker || marker==assassination_marker);
     if (scoped && stage==1) {
-        const void *descriptor=NULL;
         float point[3];
-        if (read_value(ctx,0,&descriptor,sizeof descriptor) && read_value(descriptor,8,&assassination_marker,4) &&
-            entity_position(assassination_marker,point)) {
+        assassination_marker=marker;
+        if (entity_position(marker,point)) {
             memcpy(assassination_anchor,point,sizeof point);assassination_anchor_ready=true;
         }
     }
-    if (scoped) api->log(owner,"[ASSASSINATION] native hunt behavior stage %u",stage);
-    if (scoped) { ++assassination_target_scope; assassination_stage_context=ctx; }
+    const uint32_t run=assassination_run_generation;
+    if (scoped) {
+        api->log(owner,"[ASSASSINATION] native hunt behavior stage %u marker=%08x run=%u",stage,marker,run);
+        ++assassination_target_scope;
+        if (stage==2) assassination_complete_pending=false;
+    }
     assassination_stage_original(ctx,id,stage);
-    if (scoped) { --assassination_target_scope; assassination_stage_context=NULL; }
-    if (scoped && stage==2) {
+    if (scoped) --assassination_target_scope;
+    if (scoped && stage==2 && run==assassination_run_generation && marker==assassination_marker) {
         assassination_complete=true;
         api->log(owner,"[ASSASSINATION] native kill objective complete");
     }
 }
 
+/* Called only by end_encounter on confirmed death, before clear_boss resets
+ * the encounter. Despawn, loss of the world and cancellation do not call it. */
 static void assassination_force_complete(void)
 {
-    if (!assassination_installed || assassination_complete || !assassination_target_bound ||
-        !assassination_stage_original || !host_mission()) return;
+    if (!native_assassination_active() || assassination_complete || assassination_complete_pending || hunt_submitting || hunt_stage_submitted ||
+        !assassination_stage_original || !host_mission() || !api->game_state ||
+        api->game_state(owner)!=HF_STATE_MISSION) return;
+    const uint32_t current=entity_unit(boss.entity);
+    if (!hunt_registered() || boss.entity!=hunt_bound.entity || boss.network!=hunt_bound.network ||
+        (current && (current!=hunt_bound.unit || !matches_boss(boss.entity))) ||
+        (last_spell.start && !last_spell.finishing)) {
+        api->log(owner,"[AS-HUNT-END] no confirmed binding or finale unfinished run=%u marker=%08x entity=%08x bound=%u",
+            assassination_run_generation,assassination_marker,boss.entity,assassination_target_bound);
+        return;
+    }
+    assassination_complete_victim=hunt_bound.entity;
+    assassination_pending_generation=hunt_bound.generation;
+    assassination_pending_marker=hunt_bound.marker;
     assassination_complete_pending=true;
-    assassination_complete_victim=(uint32_t)boss.entity;
-    assassination_pending_generation=assassination_run_generation;
-    assassination_pending_marker=assassination_marker;
-    api->log(owner,"[ASSASSINATION] boss death queued for native hunt completion, victim %08x",
-             assassination_complete_victim);
+    hunt_confirmation_due=GetTickCount64()+2500u;
+    api->log(owner,"[ASSASSINATION] boss death queued for native hunt completion, victim %08x marker=%08x run=%u",
+             assassination_complete_victim,assassination_pending_marker,assassination_pending_generation);
 }
 
-static void assassination_flush_complete(void)
+/* SDK20 BehaviourUpdate supplies {EntityInfo *, behaviour record + 8}.
+ * Check the current stage only on a fresh callback, never after a transition. */
+static bool hunt_stage_number(const void *ctx,uint8_t *stage)
 {
-    if (!assassination_complete_pending || assassination_complete ||
-        !assassination_stage_context || !assassination_stage_original || !host_mission()) return;
+    const void *record=NULL;
+    return read_value(ctx,sizeof(void *),&record,sizeof record) && read_value(record,0,stage,sizeof *stage);
+}
+static void hunt_observe_submission(void *ctx)
+{
+    uint8_t stage=0;
+    if (!hunt_stage_submitted || assassination_complete || !hunt_stage_number(ctx,&stage)) return;
+    if (stage==2) {
+        assassination_complete=true;
+        api->log(owner,"[AS-HUNT-END] native stage 2 observed marker=%08x run=%u",
+            assassination_marker,assassination_run_generation);
+    } else if (!hunt_stage_reported) {
+        hunt_stage_reported=true;
+        api->log(owner,"[AS-HUNT-END] awaiting native confirmation stage=%u marker=%08x run=%u",
+            stage,assassination_marker,assassination_run_generation);
+    }
+}
+
+static bool assassination_flush_complete(void *ctx)
+{
+    if (!assassination_complete_pending || assassination_complete || !assassination_stage_original) return false;
     if (!native_assassination_active() || assassination_pending_generation!=assassination_run_generation ||
-        !assassination_target_bound || assassination_spawned_target!=assassination_complete_victim ||
-        assassination_marker!=assassination_pending_marker) {
+        !hunt_registered() || assassination_spawned_target!=assassination_complete_victim ||
+        assassination_marker!=assassination_pending_marker || !host_mission() ||
+        !api->game_state || api->game_state(owner)!=HF_STATE_MISSION) {
         assassination_complete_pending=false;
         api->log(owner,"[ASSASSINATION] stale completion rejected: task generation or target identity changed");
-        return;
+        return false;
     }
-    const void *descriptor=NULL;
-    HfRef resource=0;
-    /* read_value is the SDK's guarded read.  Do not call the game's stage
-     * routine when its context has already been reclaimed. */
-    if (!read_value(assassination_stage_context,0,&descriptor,sizeof descriptor) ||
-        !read_value(descriptor,0,&resource,sizeof resource) ||
-        resource!=UINT64_C(0x52B7F9E280503F1D)) {
-        api->log(owner,"[ASSASSINATION] deferred completion dropped: stale target context victim %08x",
-                 assassination_complete_victim);
+    uint32_t marker=0;
+    if (!assassination_context(ctx,&marker) || marker!=assassination_pending_marker) return false;
+    uint8_t stage=0;
+    if (!hunt_stage_number(ctx,&stage) || (stage!=1 && stage!=2)) {
+        hunt_wait("behaviour-stage");return false;
+    }
+    if (stage==2) {
         assassination_complete_pending=false;
-        return;
+        assassination_complete=true;
+        api->log(owner,"[AS-HUNT-END] native stage 2 already active marker=%08x",marker);
+        return false;
     }
+    /* Consume before entering the game. It can re-enter this callback, finish
+     * naturally, or tear down the task while handling the stage transition. */
+    const uint32_t run=assassination_run_generation;
     assassination_complete_pending=false;
-    api->log(owner,"[ASSASSINATION] boss death: applying native hunt stage 2, victim %08x",
-             assassination_complete_victim);
-    assassination_stage_original(assassination_stage_context,412,2);
-    assassination_complete=true;
+    api->log(owner,"[ASSASSINATION] boss death: applying native hunt stage 2, victim %08x marker=%08x run=%u",
+             assassination_complete_victim,marker,run);
+    hunt_submitting=true;
+    assassination_stage_original(ctx,412,2);
+    hunt_submitting=false;
+    if (run==assassination_run_generation && marker==assassination_marker) {
+        hunt_stage_submitted=true;
+        api->log(owner,"[AS-HUNT-END] native stage 2 submitted for marker=%08x run=%u",marker,run);
+    }
+    return true;
 }
 
 static void assassination_update(void *ctx,uint32_t id,float dt)
 {
-    const bool scoped=id==412 && native_assassination_active() && assassination_context(ctx);
+    uint32_t marker=0;
+    const bool scoped=id==412 && native_assassination_active() && assassination_context(ctx,&marker) &&
+        marker==assassination_marker;
+    if (scoped && hunt_submitting) return;
     if (scoped) {
         ++assassination_target_scope;
-        assassination_stage_context=ctx;
-        assassination_flush_complete();
-        assassination_stage_context=NULL;
-        if (assassination_complete) { --assassination_target_scope; return; }
+        hunt_observe_submission(ctx);
     }
-    assassination_update_original(ctx,id,dt);
+    /* A transition can invalidate ctx. Only skip the update which performed
+     * it; subsequent game-owned callbacks must keep processing extraction. */
+    if (!scoped || !assassination_flush_complete(ctx)) assassination_update_original(ctx,id,dt);
     if (scoped) --assassination_target_scope;
 }
 
@@ -555,32 +591,37 @@ static uintptr_t assassination_objective_record(HfRef resource)
     uint32_t stride=0;
     const uintptr_t mapped=api->component_record ?
         api->component_record("ObjectiveComponentData",resource,&stride) : 0;
-    if (mapped && stride==2768) return mapped;
+    if (mapped) return stride==HUNT_RECORD_BYTES ? mapped : 0;
+    if (stride && stride!=HUNT_RECORD_BYTES) return 0;
     const HfEntityManager *state=hf_global_EntityManager(owner);
     uintptr_t table;
     if (!read_value(state,0xF12478u+92u*8u,&table,sizeof table) || !table) return 0;
+    /* A shared base can have no exclusive SDK record. Use the pinned build's
+     * component index only when the objective key resolves unambiguously. */
+    struct { HfRef key; uint32_t index,padding; } slots[434];
+    if (!assassination_readable_span(table,sizeof slots) || api->read(table,slots,sizeof slots)) return 0;
+    uint32_t index=UINT32_MAX;
     for (unsigned i=0;i<434;++i) {
-        HfRef key;
-        uint32_t index;
-        if (!read_value((const void *)table,i*16u,&key,sizeof key)) return 0;
-        if (key!=resource) continue;
-        if (!read_value((const void *)table,i*16u+8,&index,sizeof index) || index>=8192) return 0;
-        return table+434u*16u+(size_t)index*2768u;
+        if (slots[i].key!=resource) continue;
+        if (index!=UINT32_MAX || slots[i].index>=8192) return 0;
+        index=slots[i].index;
     }
-    return 0;
+    if (index==UINT32_MAX) return 0;
+    const size_t offset=sizeof slots+(size_t)index*HUNT_RECORD_BYTES;
+    return table<=UINTPTR_MAX-offset ? table+offset : 0;
 }
 
 static bool assassination_prepare_objective(void)
 {
     if (!boss_resource || !assassination_objective_resource) return false;
     const uintptr_t stock=assassination_objective_record(UINT64_C(0x52B7F9E280503F1D));
-    uint8_t donor[2768];
+    uint8_t donor[HUNT_RECORD_BYTES];
     if (!stock || api->read(stock,donor,sizeof donor)) return false;
     unsigned references=0,at=0;
     for (unsigned offset=0;offset+8<=sizeof donor;offset+=8) {
         HfRef value;
         memcpy(&value,donor+offset,8);
-        if (value!=UINT64_C(0x965EAE5A51ACDD4A)) continue;
+        if (value!=hunt_stock_kind) continue;
         ++references;
         at=offset;
     }
@@ -811,21 +852,27 @@ static void assassination_state(HfMod *mod,const HfStateEvent *event,void *user)
 {
     if (!initialization_committed) return;
     (void)mod;(void)user;
-    assassination_stage_context=NULL;
-    if (event->to==HF_STATE_PREPARE_MISSION) {
-        ++assassination_run_generation;
-        assassination_complete=false;
-        assassination_complete_pending=false;
-        assassination_complete_victim=0;
-        assassination_spawned_target=0;
-        assassination_marker=0;assassination_anchor_ready=false;
-        assassination_target_requested=assassination_target_bound=false;
-        assassination_monolith_requested=false;
+    const bool leaving=event->from==HF_STATE_MISSION ||
+        (event->from==HF_STATE_PREPARE_MISSION && event->to!=HF_STATE_MISSION);
+    const bool preparing=event->to==HF_STATE_PREPARE_MISSION;
+    if (!leaving && !preparing) return;
+    if (!assassination_set_target_filter(false) && hunt_filter_owned) {
+        hunt_restore_retry=GetTickCount64()+500u;
+        api->log(owner,"[AS-HUNT-FILTER] restoration pending after mission transition");
     }
-    if (event->from==HF_STATE_MISSION) {
-        ++assassination_run_generation;
-        assassination_complete_pending=false;
-        assassination_set_target_filter(false);
+    ++assassination_run_generation;
+    assassination_complete=assassination_complete_pending=false;
+    hunt_stage_submitted=hunt_stage_reported=false;
+    hunt_filter_reason=hunt_binding_reason=NULL;
+    hunt_confirmation_due=0;
+    assassination_complete_victim=assassination_pending_marker=assassination_pending_generation=0;
+    assassination_spawned_target=assassination_marker=0;
+    assassination_anchor_ready=assassination_target_requested=assassination_target_bound=false;
+    assassination_monolith_requested=false;
+    hunt_bound=(HuntBinding){0};
+    hunt_binding_reports=hunt_filter_reports=0;
+    hunt_next_check=0;
+    if (leaving) {
         assassination_enable_definition(false);
         assassination_selected=UINT32_MAX;
     }
@@ -834,6 +881,16 @@ static void assassination_state(HfMod *mod,const HfStateEvent *event,void *user)
 static void assassination_tick(ULONGLONG now)
 {
     if (!encounter_can_begin()) return;
+    if (hunt_confirmation_due && now>=hunt_confirmation_due) {
+        hunt_confirmation_due=0;
+        if (!assassination_complete && (assassination_complete_pending || hunt_stage_submitted))
+            api->log(owner,"[AS-HUNT-END] native confirmation pending marker=%08x run=%u queued=%u submitted=%u",
+                assassination_marker,assassination_run_generation,assassination_complete_pending,hunt_stage_submitted);
+    }
+    if (hunt_filter_owned && !native_assassination_active() && now>=hunt_restore_retry) {
+        hunt_restore_retry=now+1000u;
+        assassination_set_target_filter(false);
+    }
     assassination_bind_target();
     if (native_assassination_active() && assassination_marker && !assassination_anchor_ready)
         assassination_anchor_ready=entity_position(assassination_marker,assassination_anchor);
