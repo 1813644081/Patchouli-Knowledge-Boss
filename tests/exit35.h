@@ -58,7 +58,7 @@ static void echo_setup35(void)
     enable_unit_actors=disable35;disabled35=0;
     echoes35=echo_destroy35=echo_frames35=body_hides35=echo_hides35=echo_joints35=0;
     echo_missing35=echo_reuse35=false;echo_scale35=0;
-    memset(metric_visuals,0,sizeof metric_visuals);metric_visual_live=0;
+    memset(metric_visuals,0,sizeof metric_visuals);PW_DEV(metric_visual_live=0);
     memcpy(objects[2]+8,&(uint32_t){92},4);memcpy(objects[2],&(void *){echo_table35},8);
     familiar_exit_resource=0x8844;unit_resource_name=exit_type35;unit_from_handle=exit_object35;
     can_get_resource=exit_available35;

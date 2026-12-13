@@ -8,7 +8,11 @@ static HfDamageInfo damages[1024];
 static HfExplosionSettings explosions[64];
 static unsigned hook_calls,card_requests,spawn_requests;
 static void log_test(HfMod *m,const char *fmt,...)
+#if PATCHOULI_PLAYER
+{(void)m;(void)fmt;abort(); /* Even a rejected setup must not use the SDK logger. */}
+#else
 {(void)m;if(strstr(fmt,"declined runtime") || strstr(fmt,"encounter disabled"))++aborts;}
+#endif
 static int read_test(uintptr_t a,void *p,size_t n){if(!a)return 1;memcpy(p,(void *)a,n);return 0;}
 static int write_test(uintptr_t a,const void *p,size_t n){if(!a)return 1;memcpy((void *)a,p,n);++writes;return 0;}
 static uintptr_t no_function(HfMod *m,const char *n){(void)m;(void)n;return 0;}
@@ -30,7 +34,7 @@ static void named_originals(void)
 {
 #define SET(p) p=(typeof(p))(uintptr_t)0x54321
  SET(original_pick_patrol);SET(original_spawn_squad);SET(remove_entity);SET(original_pellet);SET(original_apply_damage);
- SET(original_request_explosion);SET(original_start_ability);SET(original_move_object);SET(original_update_unit);SET(original_world_link);SET(native_hit_original);
+ SET(original_request_explosion);SET(original_start_ability);SET(original_move_object);SET(original_update_unit);SET(original_world_link);PW_DEV(SET(native_hit_original));
 #undef SET
 }
 static void rows(void)

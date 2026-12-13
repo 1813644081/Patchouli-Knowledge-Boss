@@ -55,18 +55,24 @@ typedef struct {
     uint32_t generation,marker,entity,unit,network;
 } HuntBinding;
 static HuntBinding hunt_bound;
+#if !PATCHOULI_PLAYER
 static unsigned hunt_binding_reports;
 static const char *hunt_binding_reason;
+#endif
 static ULONGLONG hunt_next_check;
 static bool hunt_binding_busy;
+#if PATCHOULI_PLAYER
+#define hunt_wait(reason) ((void)0)
+#else
 static void hunt_wait(const char *reason)
 {
     if (hunt_binding_reason && !strcmp(hunt_binding_reason,reason)) return;
     hunt_binding_reason=reason;
     if (hunt_binding_reports++<12)
-        api->log(owner,"[AS-HUNT-BIND] waiting=%s run=%u marker=%08x entity=%08x",
+        PW_LOG(api, owner,"[AS-HUNT-BIND] waiting=%s run=%u marker=%08x entity=%08x",
             reason,assassination_run_generation,assassination_marker,assassination_spawned_target);
 }
+#endif
 static bool hunt_registered(void)
 {
     return assassination_target_bound && hunt_bound.unit && hunt_bound.generation==assassination_run_generation &&
@@ -140,10 +146,10 @@ static void hunt_try_binding(void)
         !hunt_list(unit,&result) || !result.field || result.resource!=unit_resource ||
         !assassination_set_target_filter(true)) {hunt_wait("list-readback");return;}
     const bool first=!assassination_target_bound;
-    hunt_bound=candidate;hunt_binding_reason=NULL;
+    hunt_bound=candidate;PW_DEV(hunt_binding_reason=NULL);
     assassination_target_bound=true;
     if (first || !row.field || row.resource!=unit_resource)
-        api->log(owner,"[ASSASSINATION] Patchouli %08x bound through native target list, run=%u marker=%08x entity=%08x network=%08x count=%u path=%s",
+        PW_LOG(api, owner,"[ASSASSINATION] Patchouli %08x bound through native target list, run=%u marker=%08x entity=%08x network=%08x count=%u path=%s",
             unit,candidate.generation,candidate.marker,candidate.entity,candidate.network,result.count,
             !row.field ? "add" : row.resource==unit_resource ? "existing" : "convert");
 }
@@ -166,6 +172,7 @@ static void assassination_bind_target(void)
     hunt_next_check=now+(assassination_target_bound ? 1000u : 150u);
 }
 
+#if !PATCHOULI_PLAYER
 typedef void *(*AssassinationCountTargets)(void *,void *,uint32_t,uint32_t,uint8_t);
 static AssassinationCountTargets assassination_count_original;
 static void *assassination_count(void *manager,void *out,uint32_t index,uint32_t stage,uint8_t bounds)
@@ -179,9 +186,10 @@ static void *assassination_count(void *manager,void *out,uint32_t index,uint32_t
         }
         if (read_value(out,0,counts,sizeof counts) && memcmp(counts,previous,sizeof counts)) {
             memcpy(previous,counts,sizeof counts);
-            api->log(owner,"[AS-HUNT-COUNT] objective=%08x target=%08x bound=%u total=%u remaining=%u",
+            PW_LOG(api, owner,"[AS-HUNT-COUNT] objective=%08x target=%08x bound=%u total=%u remaining=%u",
                 assassination_marker,assassination_spawned_target,assassination_target_bound,counts[0],counts[1]);
         }
     }
     return result;
 }
+#endif

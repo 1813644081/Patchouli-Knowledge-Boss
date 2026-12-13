@@ -1,14 +1,6 @@
 /* Passive per-victim observations. SDK 20 damage source IDs are NETWORK
  * IDs. KillDispatch supplies an ENTITY ID. Never use either as the other.
  * An unresolved source is kept unknown, including in solo play. */
-enum { OBS_BOSS=0, OBS_FAMILIAR=1, OBS_PROP=2, OBS_COUNT=OBS_PROP+NATIVE_PROP_COUNT };
-typedef struct {
-    uint32_t epoch,entity,generation,last_event,last_node;
-    int32_t hp;
-    uint32_t life;
-    ULONGLONG at;
-    bool sampled;
-} ObservedHealth;
 typedef struct {
     unsigned slot;
     uint32_t entity,epoch,generation,kind,element,node,dealer,attacker,number;
@@ -16,39 +8,7 @@ typedef struct {
     bool valid;
     const char *decision;
 } DamageReceipt;
-static ObservedHealth observed_hp[OBS_COUNT];
 static volatile LONG receipt_number;
-static _Thread_local uint32_t applying_entity;
-static unsigned victim_slot(uint32_t entity)
-{
-    if (!entity || entity==INVALID_ENTITY) return OBS_COUNT;
-    if (entity==boss.entity) return OBS_BOSS;
-    if (entity==(uint32_t)familiar_entity) return OBS_FAMILIAR;
-    for (unsigned i=0;i<NATIVE_PROP_COUNT;++i)
-        if ((uint32_t)native_props[i].entity==entity) return OBS_PROP+i;
-    return OBS_COUNT;
-}
-static uint32_t victim_generation(unsigned slot)
-{
-    if (slot==OBS_BOSS) return combat_epoch;
-    if (slot==OBS_FAMILIAR) return familiar_life.generation;
-    return slot<OBS_COUNT ? native_props[slot-OBS_PROP].generation : 0;
-}
-static HfRef victim_resource(unsigned slot)
-{
-    if (slot==OBS_BOSS) return boss_resource;
-    if (slot==OBS_FAMILIAR) return familiar_resource;
-    if (slot>=OBS_COUNT) return 0;
-    const unsigned kind=native_props[slot-OBS_PROP].kind;
-    return kind<=PROP_BOOK ? native_prop_resources[kind] : 0;
-}
-static HfRef resolved_resource(uint32_t entity)
-{
-    if (!entity || entity==INVALID_ENTITY || !describe_entity) return 0;
-    const void *d=describe_entity(entity);uint32_t actual=0;HfRef resource=0;
-    if (!read_value(d,8,&actual,4) || actual!=entity || !read_value(d,0,&resource,8)) return 0;
-    return resource;
-}
 static uint32_t local_source(uint32_t net)
 {
     if (!net || net>=INVALID_NETWORK || !api->entity_of_network) return INVALID_ENTITY;
@@ -95,23 +55,6 @@ static const char *damage_label(uint32_t kind)
 {
     static const char *const kinds[]={"projectile","ricochet","status","beam","explosion","impact","ability","flat","drowning","bleeding"};
     return kind<sizeof kinds/sizeof *kinds ? kinds[kind] : "unknown";
-}
-static void watch_health(unsigned slot,uint32_t entity,int32_t hp,uint32_t life,uint32_t event,uint32_t node)
-{
-    if (slot>=OBS_COUNT || !entity || life>16 || (!event && applying_entity==entity)) return;
-    ObservedHealth *v=&observed_hp[slot];
-    const uint32_t gen=victim_generation(slot);
-    if (v->epoch!=combat_epoch || v->generation!=gen || v->entity!=entity)
-        *v=(ObservedHealth){.epoch=combat_epoch,.generation=gen,.entity=entity};
-    if (v->sampled && !event && (v->hp!=hp || v->life!=life)) {
-        api->log(owner,"[HP-CHANGE] epoch=%u gen=%u entity=%08x hp=%d->%d life=%u->%u source=unmatched",
-                 combat_epoch,gen,entity,v->hp,hp,v->life,life);
-        v->last_event=v->last_node=0;
-    }
-    if (event && v->sampled && (hp<v->hp || life>v->life)) {
-        v->last_event=event;v->last_node=node;v->at=GetTickCount64();
-    }
-    v->hp=hp;v->life=life;v->sampled=true;
 }
 static bool victim_hp(unsigned slot,uint32_t entity,int32_t *hp,uint32_t *life)
 {

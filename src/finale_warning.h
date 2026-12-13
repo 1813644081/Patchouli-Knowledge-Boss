@@ -94,9 +94,11 @@ static void expire_finale_bombs(ULONGLONG now,bool all)
     for (unsigned slot=0;slot<FINALE_BOMB_LIMIT;++slot) {
         FinaleBomb *bomb=&last_spell.barrage[slot];
         if (!bomb->due || (!all && (now<bomb->due || finale_on_time(now,bomb->due)))) continue;
-        api->log(owner,"[FINALE-CANCEL] epoch=%u serial=%u tick=%llu due=%llu reason=%s",combat_epoch,
+#if !PATCHOULI_PLAYER
+        PW_LOG(api, owner,"[FINALE-CANCEL] epoch=%u serial=%u tick=%llu due=%llu reason=%s",combat_epoch,
             bomb->serial,(unsigned long long)now,(unsigned long long)bomb->due,all?"end":"late");
         ++last_spell.skipped_points;
+#endif
         retire_finale_bomb(bomb);
         finale_warning_next_share=0;
     }
@@ -117,16 +119,20 @@ static void tick_finale_bombs(void *system,ULONGLONG now,ULONGLONG age)
         finale_warning_next_share=0;
         if (!finale_locked()) return;
         if (!show || !impact_rounds_ready || !finale_on_time(now,mark.due)) {
+#if !PATCHOULI_PLAYER
             ++last_spell.skipped_points;
-            api->log(owner,"[FINALE-CANCEL] epoch=%u serial=%u tick=%llu due=%llu reason=%s",combat_epoch,
+            PW_LOG(api, owner,"[FINALE-CANCEL] epoch=%u serial=%u tick=%llu due=%llu reason=%s",combat_epoch,
                 mark.serial,(unsigned long long)now,(unsigned long long)mark.due,
                 !show?"marker-gone":!impact_rounds_ready?"round-unavailable":"late");
+#endif
             continue;
         }
+#if !PATCHOULI_PLAYER
         ++last_spell.fired_points;
-        api->log(owner,"[FINALE-FIRE] epoch=%u serial=%u tick=%llu lead_ms=%llu wave=%u shots=%u pos=%.3f,%.3f,%.3f",
+        PW_LOG(api, owner,"[FINALE-FIRE] epoch=%u serial=%u tick=%llu lead_ms=%llu wave=%u shots=%u pos=%.3f,%.3f,%.3f",
             combat_epoch,mark.serial,(unsigned long long)now,(unsigned long long)(now-mark.due+FINALE_WARNING_MS),
             wave,shots,mark.point[0],mark.point[1],mark.point[2]);
+#endif
         const uint32_t epoch=combat_epoch;
         for (unsigned i=0;i<shots;++i) {
             if (epoch!=combat_epoch || !finale_locked()) return;
@@ -152,16 +158,18 @@ static void tick_finale_bombs(void *system,ULONGLONG now,ULONGLONG age)
             const bool visible=draw_finale_bomb(&mark);
             if (!finale_locked()) {retire_finale_bomb(&mark);return;}
             if (!visible) {
-                retire_finale_bomb(&mark);++last_spell.skipped_points;
-                api->log(owner,"[FINALE-CANCEL] epoch=%u batch=%u slot=%u reason=no-warning",combat_epoch,sequence,i);
+                retire_finale_bomb(&mark);PW_DEV(++last_spell.skipped_points);
+                PW_LOG(api, owner,"[FINALE-CANCEL] epoch=%u batch=%u slot=%u reason=no-warning",combat_epoch,sequence,i);
                 continue;
             }
             last_spell.barrage[slot]=mark;
             finale_warning_seen[slot++]=mark.serial;
+#if !PATCHOULI_PLAYER
             ++last_spell.warnings;
-            api->log(owner,"[FINALE-WARN] epoch=%u serial=%u batch=%u tick=%llu due=%llu pos=%.3f,%.3f,%.3f",
+            PW_LOG(api, owner,"[FINALE-WARN] epoch=%u serial=%u batch=%u tick=%llu due=%llu pos=%.3f,%.3f,%.3f",
                 combat_epoch,mark.serial,sequence,(unsigned long long)now,(unsigned long long)mark.due,
                 mark.point[0],mark.point[1],mark.point[2]);
+#endif
         }
     }
     publish_finale_bombs(now);
@@ -175,7 +183,9 @@ static void tick_finale_barrage(void *system,ULONGLONG now,ULONGLONG age)
         static const unsigned elements[FINALE_LAYERS]={EARTH,WOOD,WATER,FIRE};
         const unsigned ring=last_spell.rings++;
         last_spell.next_ring=now+FINALE_RING_INTERVAL_MS;
+#if !PATCHOULI_PLAYER
         unsigned emitted=0;
+#endif
         for (unsigned layer=0;layer<FINALE_LAYERS;++layer) {
             const float origin[3]={last_spell.floor[0],last_spell.floor[1],last_spell.floor[2]+finale_layer_z[layer]};
             const uint32_t type=usable_spell(elements[(layer+ring)%FINALE_LAYERS]);
@@ -183,14 +193,18 @@ static void tick_finale_barrage(void *system,ULONGLONG now,ULONGLONG age)
                 if (!type || !finale_ray_enabled(layer,ring,ray)) continue;
                 const float angle=ring_angle(ray,FINALE_RAYS,.19f*ring+.12f*layer);
                 fire_polar(system,type,origin,angle,-.015f-.042f*layer);
+#if !PATCHOULI_PLAYER
                 ++emitted;
+#endif
                 if (!last_spell.start || epoch!=combat_epoch || encounter_over || combat_authority_lost ||
                     api->is_authority(owner,last_spell.entity)!=1) return;
             }
             if (!finale_locked()) return;
         }
-        api->log(owner,"[FINALE-RING] epoch=%u ring=%u tick=%llu age=%llu emitted=%u",
+#if !PATCHOULI_PLAYER
+        PW_LOG(api, owner,"[FINALE-RING] epoch=%u ring=%u tick=%llu age=%llu emitted=%u",
             combat_epoch,ring,(unsigned long long)now,(unsigned long long)age,emitted);
+#endif
         if (!(last_spell.rings%3u)) InterlockedExchange(&pending_shot,4);
     }
     tick_finale_bombs(system,now,age);

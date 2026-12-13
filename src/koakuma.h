@@ -5,7 +5,9 @@ static void familiar_defeat(ULONGLONG now)
 {
     if (familiar_defeated || !familiar_owner() || !familiar_generation_current() ||
         familiar_death_generation!=familiar_life.generation || !familiar_life.death_confirmed) return;
+#if !PATCHOULI_PLAYER
     death_evidence(familiar_life.entity,NULL,"confirmed");
+#endif
     familiar_life.state=COMP_DEAD;
     familiar_defeated=true;
     familiar_begin_exit(now,true);
@@ -24,7 +26,7 @@ static void familiar_defeat(ULONGLONG now)
     clear_meteor_warnings();
     remove_seal();
     pose_signal(0,now);
-    api->log(owner,"[KOAKUMA-DEFEATED] confirmed death; invulnerability ends, Patchouli returns to 5-7 m hover at 8 m/s");
+    PW_LOG(api, owner,"[KOAKUMA-DEFEATED] confirmed death; invulnerability ends, Patchouli returns to 5-7 m hover at 8 m/s");
 }
 
 static void fire_familiar_second_spell(void *system, uint32_t entity, const float origin[3], float yaw, unsigned wave)
@@ -93,7 +95,7 @@ static void tick_familiar(ULONGLONG now, bool host)
     if (!familiar_bound() || !entity_position(entity,position) || !encounter_point_valid(position)) {
         familiar_missing(now,host);return;
     }
-    familiar_invalid_since=0;familiar_life.absent_since=0;
+    PW_DEV(familiar_invalid_since=0);familiar_life.absent_since=0;
     /* RemoveEntity is deferred. One intervening live tick is not a rejection
      * of the request. Discard a stale request after sustained healthy updates. */
     if (familiar_life.removed && now-familiar_life.removal_requested>=5000u) familiar_life.removed=false;
@@ -105,7 +107,7 @@ static void tick_familiar(ULONGLONG now, bool host)
         if (familiar_stage==1 && life==0 && hp>0 && hp<=FAMILIAR_HEALTH/2) {
             familiar_stage=2;
             familiar_next_spell=now+1150u;
-            api->log(owner,"Koakuma stage 2: %d/%d, two counter-rotating crowns",hp,max_hp);
+            PW_LOG(api, owner,"Koakuma stage 2: %d/%d, two counter-rotating crowns",hp,max_hp);
         }
         if (!boss.has_target) {familiar_remember_root(position,now);return;}
         net.network=familiar_network;net.generation=familiar_life.generation;
@@ -129,7 +131,7 @@ static void tick_familiar(ULONGLONG now, bool host)
                 const float direction = net.heading+FULL_TURN*.25f;
                 if (familiar_cast_stage == 2) fire_familiar_second_spell(system,entity,origin,direction,familiar_cast_waves);
                 else fire_familiar_spell(system,entity,origin,direction);
-                if (!familiar_cast_waves) api->log(owner,"Koakuma spell fired, stage %u, %u waves",familiar_cast_stage,waves);
+                if (!familiar_cast_waves) PW_LOG(api, owner,"Koakuma spell fired, stage %u, %u waves",familiar_cast_stage,waves);
                 ++familiar_cast_waves;
                 familiar_next_attack = now + (familiar_stage==2 ? 1800u : 2450u);
             }

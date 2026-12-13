@@ -160,9 +160,11 @@ static void recover32(void)
     reject_hp=false;next32(100);
     CHECK(requests==2 && write_count==2 && familiar_stage==2 && familiar_life.health==7300 && familiar_actors_ready);
     CHECK(familiar_life.generation!=old && familiar_network==321 && familiar_unit==91);
+#if !PATCHOULI_PLAYER
     familiar_log_hit(old,0x8c5570c9,8000);CHECK(!familiar_life.hit_groups);
     for (unsigned i=0;i<56;++i) familiar_log_hit(familiar_life.generation,koakuma_actors[i].node,8000);
     CHECK(familiar_life.hit_groups==255);
+#endif
     HfKillEvent e={.victim=43,.info.update=100};killed(owner,&e,NULL);next32(100);CHECK(!familiar_defeated);
     e.info.update=201;killed(owner,&e,NULL);next32(100);CHECK(!familiar_defeated);
     hp32(0,2);boss.has_target=false;killed(owner,&e,NULL);next32(100);

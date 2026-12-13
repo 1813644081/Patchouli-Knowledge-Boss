@@ -23,12 +23,18 @@ static unsigned sky_profile(const RenderIdentity *identity)
 }
 typedef struct {bool owned;unsigned mode;RenderProperty base,last,from;} SkyField;
 typedef struct {RenderIdentity identity;SkyField field[SKY_FIELDS];bool used;unsigned profile;} SkySlot;
+#if PATCHOULI_PLAYER
+static struct {SkySlot slots[SKY_SLOTS];void *world;ULONGLONG next,transition;unsigned mode,cursor;} sky;
+#else
 static struct {SkySlot slots[SKY_SLOTS];void *world;ULONGLONG next,transition;unsigned mode,cursor;bool logged,missing_logged,restore_warned;} sky;
+#endif
+#if !PATCHOULI_PLAYER
 static unsigned sky_owned_fields(void)
 {
     unsigned count=0;for (unsigned i=0;i<SKY_SLOTS;++i) for (unsigned f=0;f<SKY_FIELDS;++f) count+=sky.slots[i].field[f].owned;
     return count;
 }
+#endif
 static RenderProperty sky_tint(const RenderProperty *base,unsigned field,unsigned mode,float blend)
 {
     RenderProperty value=*base;
@@ -67,10 +73,16 @@ static void reset_encounter_sky(void)
         }
     }
     if (pending) {
-        if (!sky.restore_warned) api->log(owner,"[SKY] atmosphere restoration pending; retaining originals for retry");
+#if PATCHOULI_PLAYER
+        return;
+#else
+        if (!sky.restore_warned) PW_LOG(api, owner,"[SKY] atmosphere restoration pending; retaining originals for retry");
         sky.restore_warned=true;return;
+#endif
     }
-    if (sky.logged) api->log(owner,"[SKY] original atmosphere restored where identity/value still matched");
+#if !PATCHOULI_PLAYER
+    if (sky.logged) PW_LOG(api, owner,"[SKY] original atmosphere restored where identity/value still matched");
+#endif
     memset(&sky,0,sizeof sky);
 }
 static void update_encounter_sky(void *world,unsigned mode,ULONGLONG now)
@@ -84,8 +96,12 @@ static void update_encounter_sky(void *world,unsigned mode,ULONGLONG now)
     sky.next=now+100u;
     void *manager=NULL;uint32_t count=0;
     if (!render_manager(world,&manager,&count)) {
-        if (!sky.missing_logged) api->log(owner,"[SKY] current renderer layout unavailable; atmosphere unchanged");
+#if PATCHOULI_PLAYER
+        return;
+#else
+        if (!sky.missing_logged) PW_LOG(api, owner,"[SKY] current renderer layout unavailable; atmosphere unchanged");
         sky.missing_logged=true;return;
+#endif
     }
     /* Bounded discovery across frames; normal worlds contain tens of entries. */
     for (unsigned n=0;n<128 && count>1;++n) {
@@ -102,7 +118,9 @@ static void update_encounter_sky(void *world,unsigned mode,ULONGLONG now)
         if (!known && free_slot<SKY_SLOTS) sky.slots[free_slot]=(SkySlot){.identity=identity,.used=true,.profile=profile};
         if (sky.cursor>=count) break;
     }
+#if !PATCHOULI_PLAYER
     unsigned edited=0;
+#endif
     const float blend=clampf((float)(now-sky.transition)/1200.0f,0,1);
     for (unsigned i=0;i<SKY_SLOTS;++i) if (sky.slots[i].used) {
         SkySlot *slot=&sky.slots[i];
@@ -121,11 +139,13 @@ static void update_encounter_sky(void *world,unsigned mode,ULONGLONG now)
             RenderProperty wanted=sky_tint(&field->base,f,mode,1);
             for (unsigned c=0;c<wanted.count;++c) wanted.values[c]=field->from.values[c]+(wanted.values[c]-field->from.values[c])*blend;
             if (render_property_equal(&wanted,&current) || render_write_property(&slot->identity,sky_field_keys[f],&wanted)) {
-                field->owned=true;field->last=wanted;++edited;
+                field->owned=true;field->last=wanted;PW_DEV(++edited);
             }
         }
     }
+#if !PATCHOULI_PLAYER
     if (edited && !sky.logged) {
-        api->log(owner,"[SKY] native atmosphere/cloud parameters bound in encounter world; fields=%u (visual acceptance pending)",edited);sky.logged=true;
+        PW_LOG(api, owner,"[SKY] native atmosphere/cloud parameters bound in encounter world; fields=%u (visual acceptance pending)",edited);sky.logged=true;
     }
+#endif
 }

@@ -15,7 +15,9 @@ typedef struct {
 } BossMotionMailbox;
 typedef struct {uint32_t epoch,entity,unit,network,index;float point[3],xy[2];LONG drive;ULONGLONG tick;} BossMotionSample;
 static BossMotionMailbox boss_motion_intent,boss_motion_result;
+#if !PATCHOULI_PLAYER
 static ULONGLONG boss_motion_log_after;
+#endif
 enum {XY_IDLE,XY_READY,XY_SENT,XY_LAYOUT,XY_MODE,XY_BUSY,XY_BUFFER,XY_EXPIRED,XY_PAUSED};
 static LONG boss_xy_layout;
 
@@ -126,6 +128,7 @@ static bool boss_motion_committed(uint32_t unit,float point[3])
         !boss_motion_sample_matches(&sample,&b)) return false;
     memcpy(point,sample.point,12);return true;
 }
+#if !PATCHOULI_PLAYER
 static void boss_motion_diagnostic(const char *reason,const float actual[3],float target,ULONGLONG now)
 {
     if (now<boss_motion_log_after) return;
@@ -134,12 +137,13 @@ static void boss_motion_diagnostic(const char *reason,const float actual[3],floa
     static const char *const states[]={"idle","ready","submitted","layout","mode","occupied","buffer","expired","paused"};
     if (boss_motion_sample(&boss_motion_result,&last) && last.epoch==combat_epoch && last.entity==boss.entity &&
         last.index==boss.motion_index && now>=last.tick && now-last.tick<=500 && (unsigned)last.drive<sizeof states/sizeof *states)
-        api->log(owner,"[BOSS-XY] entity=%08x input=%s resolved_step=%.4f,%.4f",
+        PW_LOG(api, owner,"[BOSS-XY] entity=%08x input=%s resolved_step=%.4f,%.4f",
             last.entity,states[last.drive],last.xy[0],last.xy[1]);
-    api->log(owner,"[BOSS-AI] %s entity=%08x spawn_network=%u index=%u phase=%u state=%u target=%08x actual=%.2f,%.2f,%.2f requested_z=%.2f target_z=%.2f nav=%u",
+    PW_LOG(api, owner,"[BOSS-AI] %s entity=%08x spawn_network=%u index=%u phase=%u state=%u target=%08x actual=%.2f,%.2f,%.2f requested_z=%.2f target_z=%.2f nav=%u",
         reason,boss.entity,boss.network,boss.motion_index,boss.phase,boss.motion_state,boss.target,
         actual[0],actual[1],actual[2],boss.hover_z,target,motion_navigation.status);
 }
+#endif
 static bool boss_motion_writable(void *address,size_t size)
 {
     MEMORY_BASIC_INFORMATION page;
@@ -232,7 +236,7 @@ static void steer_boss(const float position[3],float dt)
         !boss_motion_binding(manager,index,&binding)) {
         boss.motion_index=UINT32_MAX;boss.hover_z=position[2];
         InterlockedExchange(&hover_motion_index,0);
-        boss_motion_diagnostic("RECORD_UNREADY",position,target,now);return;
+        PW_DEV(boss_motion_diagnostic("RECORD_UNREADY",position,target,now));return;
     }
     boss.motion_index=index;
     if (last_spell.start) {
@@ -281,9 +285,11 @@ static void steer_boss(const float position[3],float dt)
     boss_motion_publish(&boss_motion_intent,&after,intent,desired,drive);
     InterlockedExchange(&hover_motion_index,(LONG)index+1);
     if (!knockback) set_velocity(NULL,boss.entity,desired);
+#if !PATCHOULI_PLAYER
     float committed[3];
     const char *reason=!boss_motion_committed(after.identity.unit,committed) ? "POSITION_UNCOMMITTED" :
         locked ? "HORIZONTAL_LOCK" : recovering ? "RECOVER" : !boss.has_target ? "NO_TARGET_RETURN" :
         motion_navigation.status==NAV_PENDING ? "NAV_PENDING_NATIVE_MOVE" : "NATIVE_MOVE";
     boss_motion_diagnostic(reason,position,target,now);
+#endif
 }

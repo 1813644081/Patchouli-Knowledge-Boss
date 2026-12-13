@@ -4,7 +4,11 @@ typedef struct {uint32_t magic,version,kind,network,epoch,request,client_tick,ho
 typedef struct {uint32_t ticket;ULONGLONG ended;} EndedTicket;
 static QueuedWireShot host_live_shots[REMOTE_SHOTS];
 static EndedTicket remote_ended_tickets[REMOTE_SHOTS];
+#if PATCHOULI_PLAYER
+static unsigned remote_end_cursor;
+#else
 static unsigned remote_end_cursor,wire_dropped,wire_send_failures;
+#endif
 static struct {uint64_t peer;unsigned cursor;uint32_t request;ULONGLONG next;} recovery_peers[MAX_BOSS_PLAYERS];
 static ULONGLONG next_clock_request,next_recovery_request,send_slot_times[60];
 static unsigned send_window_count,send_window_head,recovery_round_robin;
@@ -15,7 +19,7 @@ static unsigned combat_initial_role;
 static void reset_combat_session(void)
 {
     combat_initial_role=0;combat_initial_host=0;combat_authority_lost=false;
-    send_window_count=send_window_head=0;wire_dropped=wire_send_failures=0;
+    send_window_count=send_window_head=0;PW_DEV(wire_dropped=wire_send_failures=0);
 }
 static bool combat_take_message_slot(ULONGLONG now)
 {
@@ -45,7 +49,7 @@ static void remember_host_shot(const QueuedWireShot *shot)
         if (!host_live_shots[i].fired || shot->fired-host_live_shots[i].fired>=(ULONGLONG)(host_live_shots[i].shot.lifetime*1000)) {slot=i;break;}
     }
     if (slot<REMOTE_SHOTS) host_live_shots[slot]=*shot;
-    else ++wire_dropped;
+    else PW_DEV(++wire_dropped);
 }
 static bool combat_check_authority(const HfSession *session)
 {
@@ -61,7 +65,7 @@ static bool combat_check_authority(const HfSession *session)
     if (owner_changed) {
         combat_authority_lost=true;
         clear_combat_transport();
-        api->log(owner,"[NET-AUTHORITY] host changed during encounter; combat suspended, restart the mission");
+        PW_LOG(api, owner,"[NET-AUTHORITY] host changed during encounter; combat suspended, restart the mission");
         return false;
     }
     if (previous==HF_SESSION_SOLO && session->role==HF_SESSION_HOST) {
@@ -91,7 +95,7 @@ static bool combat_control(const HfMessageEvent *event,uint32_t kind)
     if (host_mission() && recovery_peer_valid(event->from)) {
         if (kind==WIRE_CLOCK_REQUEST) {
             packet.kind=WIRE_CLOCK_REPLY;packet.host_tick=(uint32_t)now;
-            if (combat_send(event->from,&packet,sizeof packet)) ++wire_send_failures;
+            if (combat_send(event->from,&packet,sizeof packet)) PW_DEV(++wire_send_failures);
         } else if (kind==WIRE_RECOVER_REQUEST) {
             for (unsigned i=0;i<MAX_BOSS_PLAYERS;++i) {
                 if (recovery_peers[i].peer && recovery_peers[i].peer!=event->from) continue;
@@ -150,7 +154,7 @@ static void tick_recovery_host(ULONGLONG now)
         if (!result) {
             recovery_peers[i].cursor=cursor;
             if (!packet.count) recovery_peers[i].next=UINT64_MAX;
-        } else {++wire_send_failures;recovery_peers[i].next=now+250u;}
+        } else {PW_DEV(++wire_send_failures);recovery_peers[i].next=now+250u;}
         next_wire_flush=now+20u;recovery_round_robin=(i+1u)%MAX_BOSS_PLAYERS;return;
     }
 }

@@ -30,7 +30,11 @@ static struct {
     bool active,certified;
     unsigned turn,status;
     float start[3],base[2],ray[3],detour_start[3];
+#if PATCHOULI_PLAYER
+    ULONGLONG deadline,valid_until,retry;
+#else
     ULONGLONG deadline,valid_until,retry,log_after;
+#endif
     MotionRay rays[MOTION_RAYS];
     bool have_progress;
     float progress[3];
@@ -176,10 +180,12 @@ static void motion_navigate(const float position[3],float velocity[3],float dt,U
             velocity[0]=velocity[1]=0;
         }
         motion_navigation.active=motion_navigation.certified=false;motion_navigation.retry=now+100;
+#if !PATCHOULI_PLAYER
         if (now>=motion_navigation.log_after) {
-            api->log(owner,"[NAV] %s; native motion/reprobe entity=%08x turn=%u",blocked ? "native near contact: repath" : "unverified query: collision remains native",boss.entity,motion_navigation.turn);
+            PW_LOG(api, owner,"[NAV] %s; native motion/reprobe entity=%08x turn=%u",blocked ? "native near contact: repath" : "unverified query: collision remains native",boss.entity,motion_navigation.turn);
             motion_navigation.log_after=now+2000;
         }
+#endif
         return;
     }
     if (!clear) return;

@@ -168,7 +168,23 @@ static void test_prop33_host(unsigned kind)
 
     /* Negative authority alone is insufficient. Keep the original handle
      * as long as either its object or its network binding is still present. */
+#if PATCHOULI_PLAYER
+    /* The last hit can land just before the entity disappears. No
+     * diagnostic receipt is available to the player variant. */
+    PropDamageKey key=begin_prop_damage(42,18);
+    assert(key.epoch==combat_epoch && key.slot==OBS_PROP+slot && key.generation==first);
+    assert(!begin_prop_damage(42,0).epoch && !begin_prop_damage(boss.entity,18).epoch);
+    assert(!begin_prop_damage(INVALID_ENTITY,1).epoch);
+    prop33_values(total-81,total,0);
+    PropDamageKey stale=key; ++stale.generation;end_prop_damage(stale);
+    assert(observed_hp[key.slot].hp==total-63);
+    stale=key;++stale.epoch;end_prop_damage(stale);
+    assert(observed_hp[key.slot].hp==total-63);
+    end_prop_damage(key);
+    assert(observed_hp[key.slot].hp==total-81);
+#else
     watch_health(OBS_PROP+slot,42,total-81,0,677,0);
+#endif
     prop33_authority_bit=-1;prop33_have_desc=false;tick_native_props(++n);
     tick_native_props(n+=7000);assert(p->entity && !p->absent_since);
     prop33_have_object=false;tick_native_props(n+=4000);assert(p->entity && !p->absent_since);
@@ -249,8 +265,10 @@ static void test_prop33_remote(void)
     assert(before==writes);
     retire_native_prop(3,false);forget_construct_binding(3);api=saved;
 }
+#if !PATCHOULI_PLAYER
 static HfRef prop33_infantry_model(uint32_t unit)
 {assert(unit==123);return seaf_infantry_unit;}
+#endif
 static void test_prop33(void)
 {
     const HfApi *saved=api;HfMod *old=owner;HfApi mock=*api;api=&mock;
@@ -276,11 +294,13 @@ static void test_prop33(void)
     memset(native_props,0,sizeof native_props);memset(construct_network,0,sizeof construct_network);
     memset(prop_wire,0,sizeof prop_wire);
     test_prop33_host(PROP_TOWER);test_prop33_host(PROP_BOOK);test_prop33_remote();
+#if !PATCHOULI_PLAYER
     const HfRef unrelated=0xFFAA;
     memcpy(fixture_descriptor,&unrelated,8);unit_resource_name=prop33_infantry_model;
     assert(!strcmp(origin_label(42,unrelated),"SEAF-infantry"));
     prop33_have_object=false;
     assert(!strcmp(origin_label(42,unrelated),"unknown"));
+#endif
     api=saved;owner=old;
     puts("PASS rc33 props: 600s each, no-target, removal scopes, late bind, Health/handle reuse, proven loss, HP cap and rollback, stale kill, 25/15 s death, request reentry, late join, stale/ended packets, failed send");
 }

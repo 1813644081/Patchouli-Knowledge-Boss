@@ -15,19 +15,19 @@ static uint32_t mission_select(uint8_t *inputs,uint32_t *ids,uint32_t *classes)
     const bool keep=native_assassination_active() && !mission_ui_scope;
     if (assassination_installed && !assassination_generation_scope &&
         !assassination_enable_definition(row==assassination_row || keep))
-        api->log(owner,"[ASSASSINATION] objective definition update failed");
+        PW_LOG(api, owner,"[ASSASSINATION] objective definition update failed");
     uint32_t count=mission_select_original(inputs,ids,classes);
     if (assassination_installed && row==assassination_row && ids && count<=32) {
         unsigned kept=0;
         for (unsigned i=0;i<count;++i) if (ids[i]==assassination_stamp_id) {
             ids[0]=assassination_stamp_id;if (classes) classes[0]=0;kept=1;break;
         }
-        if (!kept) api->log(owner,"[ASSASSINATION] native selector rejected the main hunt objective");
+        if (!kept) PW_LOG(api, owner,"[ASSASSINATION] native selector rejected the main hunt objective");
         count=kept;
     }
     if (mission_ui_scope) assassination_selected=row;
     if (PATCHOULI_DIAGNOSTICS && mission_ui_scope)
-        api->log(owner,"[MISSION-UI] scope=%u row=%u objectives=%u",mission_ui_scope,row,count);
+        PW_LOG(api, owner,"[MISSION-UI] scope=%u row=%u objectives=%u",mission_ui_scope,row,count);
     return count;
 }
 static uint8_t mission_selected(void *ctx,uint8_t arg)

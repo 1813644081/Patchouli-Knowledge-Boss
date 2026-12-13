@@ -117,16 +117,20 @@ static bool flight_commit(const float point[3],const float before[3],bool host,U
         familiar_world!=world || (host && (!familiar_owner() || api->is_authority(owner,key.identity.entity)!=1))) return false;
     float after[3];
     const bool sampled=entity_position(key.identity.entity,after) && encounter_point_valid(after);
+#if !PATCHOULI_PLAYER
     const float error=sampled ? familiar_distance(point,after) : -1.0f;
+#endif
     if (sampled) familiar_remember_root(after,now);
+#if !PATCHOULI_PLAYER
     if (!sampled || error>.008f) ++flight.unconfirmed;
     if (now>=flight.root_log) {
         flight.root_log=now+2000;
-        api->log(owner,"[KOAKUMA-ROOT] host=%u gen=%u entity=%08x unit=%08x before=%.3f,%.3f,%.3f goal=%.3f,%.3f,%.3f sampled=%u actual=%.3f,%.3f,%.3f err=%.4f native=%ld rebases=%u unconfirmed=%u",
+        PW_LOG(api, owner,"[KOAKUMA-ROOT] host=%u gen=%u entity=%08x unit=%08x before=%.3f,%.3f,%.3f goal=%.3f,%.3f,%.3f sampled=%u actual=%.3f,%.3f,%.3f err=%.4f native=%ld rebases=%u unconfirmed=%u",
             host,generation,key.identity.entity,unit,before[0],before[1],before[2],point[0],point[1],point[2],sampled,
             sampled?after[0]:0,sampled?after[1]:0,sampled?after[2]:0,error,
             (long)InterlockedExchange(&familiar_motion_updates,0),flight.rebases,flight.unconfirmed);
     }
+#endif
     return sampled;
 }
 static void flight_remote_snapshot(const float position[3],const float goal[3],ULONGLONG now)
@@ -184,7 +188,9 @@ static void tick_familiar_flight(ULONGLONG now)
     if (familiar_root_sample(flight.unit,familiar_life.object,&prior_root) && dt>0)
         flight.observed_speed=fminf(4.0f,hypotf(actual[0]-prior_root.xy[0],actual[1]-prior_root.xy[1])/dt);
     if (expired || familiar_distance(flight.position,actual)>.008f) {
+#if !PATCHOULI_PLAYER
         ++flight.rebases;
+#endif
         flight.sweep=(FlightSweep){0};flight.mode=FLY_ORBIT;flight.speed=0;
         flight.angle=atan2f(actual[1]-boss.hover_target[1],actual[0]-boss.hover_target[0]);
         memcpy(flight.position,actual,12);flight.retry=now;

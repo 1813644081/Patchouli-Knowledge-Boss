@@ -63,5 +63,5 @@ static void finale_blind(ULONGLONG now)
     finale_local_blind=packet;
     encounter_share_set(owner,finale_blind_share_key,&packet,sizeof packet);
     accept_finale_blind(&packet,local_player_avatar,now);
-    api->log(owner,"[FINALE-BLIND] independent visual %u ms, victims %u; native status settings unchanged",LAST_BLIND_MS,packet.count);
+    PW_LOG(api, owner,"[FINALE-BLIND] independent visual %u ms, victims %u; native status settings unchanged",LAST_BLIND_MS,packet.count);
 }

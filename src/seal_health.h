@@ -83,10 +83,10 @@ static bool configure_rear_circle(HfHealth *health,bool familiar)
         ok=(uintptr_t)zone_of_node(0,health,seal_key(k))==zone_address(health,base+k/SEAL_KEYS);
     if (!ok || !seal_tables_valid(health,familiar)) {
         const bool restored=record_write_verified(start,previous,sizeof previous);
-        api->log(owner,"[SEAL-ZONE] role=%s verification failed base=%u rollback=%u",familiar?"koakuma":"boss",base,restored);
+        PW_LOG(api, owner,"[SEAL-ZONE] role=%s verification failed base=%u rollback=%u",familiar?"koakuma":"boss",base,restored);
         return false;
     }
-    api->log(owner,"[SEAL-ZONE] role=%s bone=96 zones=%u/%u names=%u armor=%u share=0.5 verified=1",
+    PW_LOG(api, owner,"[SEAL-ZONE] role=%s bone=96 zones=%u/%u names=%u armor=%u share=0.5 verified=1",
              familiar?"koakuma":"boss",base,base+1,seal_count(familiar)+1u,ARMOR_MAGIC_CIRCLE);
     return true;
 }

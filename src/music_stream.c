@@ -49,7 +49,11 @@ static void reap_music(void)
     worker=NULL; stop_event=NULL;
     free_job(active_job);active_job=NULL;
 }
+#if PATCHOULI_PLAYER
+static volatile LONG final_requested;
+#else
 static volatile LONG final_requested, events, output_error;
+#endif
 
 static uint32_t le32(const unsigned char *p)
 {
@@ -161,7 +165,9 @@ static MMRESULT queue_buffer(HWAVEOUT device, WAVEHDR *header, Mix *mix, bool *c
 {
     render(mix, (int16_t *)header->lpData, BUFFER_FRAMES,
            InterlockedCompareExchange(&final_requested, 0, 0) != 0);
+#if !PATCHOULI_PLAYER
     *contains_final = mix->playing_final;
+#endif
     return waveOutWrite(device, header, sizeof *header);
 }
 
@@ -181,8 +187,10 @@ static MMRESULT play(Mix *mix,HANDLE cancel)
     }
     int16_t pcm[BUFFER_COUNT][BUFFER_FRAMES * CHANNELS];
     WAVEHDR headers[BUFFER_COUNT] = {0};
+#if !PATCHOULI_PLAYER
     bool contains_final[BUFFER_COUNT];
     LONG reported = 0;
+#endif
     unsigned prepared = 0;
     unsigned next = 0;
     for (unsigned i = 0; i < BUFFER_COUNT && !error; ++i) {
@@ -191,7 +199,11 @@ static MMRESULT play(Mix *mix,HANDLE cancel)
         error = waveOutPrepareHeader(device, &headers[i], sizeof headers[i]);
         if (!error) {
             ++prepared;
+#if PATCHOULI_PLAYER
+        error = queue_buffer(device, &headers[i], mix, NULL);
+#else
             error = queue_buffer(device, &headers[i], mix, &contains_final[i]);
+#endif
         }
     }
 
@@ -205,12 +217,18 @@ static MMRESULT play(Mix *mix,HANDLE cancel)
         }
         while (headers[next].dwFlags & WHDR_DONE) {
             if (WaitForSingleObject(cancel,0)==WAIT_OBJECT_0) break;
+#if !PATCHOULI_PLAYER
             LONG playing = contains_final[next] ? MUSIC_PLAYING_FINAL : MUSIC_PLAYING_OPENING;
             if (!(reported & playing)) {
                 InterlockedOr(&events, playing);
                 reported |= playing;
             }
+#endif
+#if PATCHOULI_PLAYER
+            error = queue_buffer(device, &headers[next], mix, NULL);
+#else
             error = queue_buffer(device, &headers[next], mix, &contains_final[next]);
+#endif
             if (error) break;
             next = (next + 1) % BUFFER_COUNT;
         }
@@ -233,15 +251,21 @@ static DWORD WINAPI run_music(void *argument)
     MusicJob *job=argument;
     const HMODULE module=job->module;
     Mix mix = {.opening = load_track(job->opening), .final = load_track(job->final)};
+#if !PATCHOULI_PLAYER
     if (!mix.opening.samples) InterlockedOr(&events, MUSIC_MISSING_OPENING);
     if (!mix.final.samples) InterlockedOr(&events, MUSIC_MISSING_FINAL);
+#endif
     mix.playing_final = !mix.opening.samples || (job->start_final && mix.final.samples);
     if ((mix.opening.samples || mix.final.samples) && WaitForSingleObject(job->cancel, 0) == WAIT_TIMEOUT) {
+#if PATCHOULI_PLAYER
+        (void)play(&mix,job->cancel);
+#else
         MMRESULT error = play(&mix,job->cancel);
         if (error) {
             InterlockedExchange(&output_error, (LONG)error);
             InterlockedOr(&events, MUSIC_DEVICE_ERROR);
         }
+#endif
     }
     free(mix.opening.wave);
     free(mix.final.wave);
@@ -253,7 +277,9 @@ static DWORD WINAPI run_music(void *argument)
 
 static bool launch_job(MusicJob *job)
 {
+#if !PATCHOULI_PLAYER
     InterlockedExchange(&events, 0);
+#endif
     InterlockedExchange(&final_requested, 0);
     stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!stop_event) {free_job(job);return false;}
@@ -319,8 +345,12 @@ void music_stream_shutdown(void)
 unsigned music_stream_events(unsigned *device_error)
 {
     reap_music();
+#if PATCHOULI_PLAYER
+    const LONG result = 0;
+#else
     LONG result = InterlockedExchange(&events, 0);
     if ((result & MUSIC_DEVICE_ERROR) && device_error) *device_error = (unsigned)InterlockedCompareExchange(&output_error, 0, 0);
+#endif
     if (!worker && pending_job) {MusicJob *next=pending_job;pending_job=NULL;launch_job(next);}
     return (unsigned)result;
 }

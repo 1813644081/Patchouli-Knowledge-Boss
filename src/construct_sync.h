@@ -47,7 +47,7 @@ static bool initialize_construct_health(uint32_t entity,int32_t maximum)
         const int32_t initial=remaining<1 ? 1 : remaining>maximum ? maximum : (int32_t)remaining;
         if (api->write(limit,&maximum,4)) return false;
         if (api->write(health,&initial,4)) {api->write(limit,&old_max,4);return false;}
-        api->log(owner,"Construct %08x native HP initialized %d/%d",entity,initial,maximum);
+        PW_LOG(api, owner,"Construct %08x native HP initialized %d/%d",entity,initial,maximum);
         return true;
     }
     return false;
@@ -84,7 +84,7 @@ static bool initialize_prop_health(NativeProp *p,int32_t maximum)
             return false;
         }
         if (!prop_same(p,entity,generation) || !prop_matches(p,NULL)) return false;
-        api->log(owner,"[PROP-HEALTH] gen=%u entity=%08x hp=%d/%d previous_cap=%d",generation,entity,initial,maximum,p->restore_health);
+        PW_LOG(api, owner,"[PROP-HEALTH] gen=%u entity=%08x hp=%d/%d previous_cap=%d",generation,entity,initial,maximum,p->restore_health);
         return true;
     }
     return false;
@@ -130,7 +130,7 @@ static bool construct_spawn_event(const HfSpawnEvent *event)
             if ((uint32_t)native_props[j].entity==event->entity) construct_observed(j);
         return true;
     }
-    api->log(owner,"Construct metadata slots exhausted for %08x",event->entity);
+    PW_LOG(api, owner,"Construct metadata slots exhausted for %08x",event->entity);
     return true;
 }
 static void clear_construct_metadata(uint32_t entity)

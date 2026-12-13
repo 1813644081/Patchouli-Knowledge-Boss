@@ -3,7 +3,9 @@
  * Neither callback is allowed to advance the orbit. The sample's index holds
  * the summon generation, never a cached engine array subscript. */
 static BossMotionMailbox familiar_root_command;
+#if !PATCHOULI_PLAYER
 static volatile LONG familiar_motion_updates;
+#endif
 static bool familiar_owner(void);
 static float familiar_distance(const float a[3],const float b[3])
 {
@@ -76,5 +78,7 @@ static void familiar_motion_commit(HfMotionManager *manager,uint32_t index,const
         !read_value(manager->records,(size_t)index*0x84u+0x3cu,&parent,4) || parent!=-1 ||
         !read_value(src,0x1c,&mode,4) || mode!=4) return;
     memcpy(dst,cmd.point,12);memcpy(src,cmd.point,12);
+#if !PATCHOULI_PLAYER
     InterlockedIncrement(&familiar_motion_updates);
+#endif
 }

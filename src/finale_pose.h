@@ -22,17 +22,21 @@ static void finale_lock_floor(float ground,ULONGLONG now)
     last_spell.landing_started=now;
     boss.flight_target_z=ground+finale_root_z;
     last_spell.descend_until=now+finale_descent_ms(last_spell.anchor[2],boss.flight_target_z);
-    api->log(owner,"[FINALE-DESCEND] epoch=%u tick=%llu xy=%.3f,%.3f from=%.3f ground=%.3f root=%.3f",
+    PW_LOG(api, owner,"[FINALE-DESCEND] epoch=%u tick=%llu xy=%.3f,%.3f from=%.3f ground=%.3f root=%.3f",
         combat_epoch,(unsigned long long)now,last_spell.anchor[0],last_spell.anchor[1],
         last_spell.anchor[2],ground,boss.flight_target_z);
 }
+#if PATCHOULI_PLAYER
+#define finale_wait(reason,now) ((void)0)
+#else
 static void finale_wait(const char *reason,ULONGLONG now)
 {
     if (now<last_spell.waiting_log) return;
     last_spell.waiting_log=now+1000u;
-    api->log(owner,"[FINALE-WAIT] epoch=%u entity=%08x tick=%llu reason=%s",
+    PW_LOG(api, owner,"[FINALE-WAIT] epoch=%u entity=%08x tick=%llu reason=%s",
         combat_epoch,last_spell.entity,(unsigned long long)now,reason);
 }
+#endif
 static bool finale_independent(const BossMotionBinding *b)
 {
     uint32_t mode=0;
@@ -160,7 +164,7 @@ static bool finale_pose_tick(ULONGLONG now)
         last_spell.next_ring=now+FINALE_RING_FIRST_MS;
         last_spell.next_bomb=now+FINALE_BOMB_FIRST_MS;
         boss.turn_locked_until=now+LAST_EXIT_MS;
-        api->log(owner,"[FINALE-LAND] epoch=%u tick=%llu entity=%08x root=%.3f,%.3f,%.3f src_z=%.3f result_z=%.3f ground=%.3f descent_ms=%llu",
+        PW_LOG(api, owner,"[FINALE-LAND] epoch=%u tick=%llu entity=%08x root=%.3f,%.3f,%.3f src_z=%.3f result_z=%.3f ground=%.3f descent_ms=%llu",
             combat_epoch,(unsigned long long)now,boss.entity,actual[0],actual[1],actual[2],current.source[2],result[2],
             last_spell.floor[2],(unsigned long long)(now-last_spell.landing_started));
     }

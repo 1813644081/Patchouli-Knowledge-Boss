@@ -31,8 +31,12 @@ static void familiar_enable_body(uint32_t unit,ULONGLONG now)
     if (now<familiar_actor_check || !actor_by_name || !enable_unit_actors || !zone_of_node || !api->record) return;
     const HfHealth *health=hf_record(owner,familiar_resource,HfHealth);
     if (!health || !rear_circle_unit_valid(unit)) return;
+#if PATCHOULI_PLAYER
+    unsigned count=0,invalid=0;
+#else
     unsigned found[K_GROUPS]={0},count=0,defaults=0,invalid=0,bad_seal=0;
     uint32_t first_bad=0;
+#endif
     uint32_t ids[sizeof koakuma_actors/sizeof *koakuma_actors];
     for (unsigned i=0;i<sizeof ids/sizeof *ids;++i) {
         const uint32_t handle=actor_by_name(unit,koakuma_actors[i].actor,NULL);
@@ -50,28 +54,31 @@ static void familiar_enable_body(uint32_t unit,ULONGLONG now)
             const uintptr_t shape=(uintptr_t)zone_of_node(0,(void *)health,actor);
             valid=seal_zone_valid(health,zone,true,REAR_CIRCLE_NODE_HASH) &&
                   seal_zone_valid(health,shape,true,actor);
-        } else if (body_default) {++defaults;valid=true;}
+        } else if (body_default) {PW_DEV(++defaults);valid=true;}
         else if (valid) {
             uint32_t id=0;
             valid=read_value((const void *)zone,SEAL_ID,&id,4) && !seal_hit_name(true,id);
         }
-        if (!valid) {if (!invalid) first_bad=koakuma_actors[i].actor; ++invalid;bad_seal+=seal;}
-        ids[count++]=handle;++found[group];
+        if (!valid) {PW_DEV(if (!invalid) first_bad=koakuma_actors[i].actor; bad_seal+=seal); ++invalid;}
+        ids[count++]=handle;PW_DEV(++found[group]);
     }
     if (!familiar_bound() || unit!=familiar_life.unit) return;
     if (count) enable_unit_actors(ids,count,1);
     const bool ready=count==sizeof ids/sizeof *ids && !invalid && restore_live_rear_circle(unit);
     if (!ready) enable_rear_circle_actors(unit);
+#if !PATCHOULI_PLAYER
     if (!familiar_actor_check || ready!=familiar_actors_ready || (!ready && now>=familiar_invalid_log)) {
-        api->log(owner,"[KOAKUMA-BODY] gen=%u entity=%08x unit=%08x actors=%u/56 head=%u torso=%u arms=%u/%u legs=%u/%u seal=%u/25 aux=%u default_zone=%u invalid_zone=%u ready=%u invalid_seal=%u first_bad_actor=%08x",
+        PW_LOG(api, owner,"[KOAKUMA-BODY] gen=%u entity=%08x unit=%08x actors=%u/56 head=%u torso=%u arms=%u/%u legs=%u/%u seal=%u/25 aux=%u default_zone=%u invalid_zone=%u ready=%u invalid_seal=%u first_bad_actor=%08x",
             familiar_life.generation,familiar_life.entity,unit,count,found[K_HEAD],found[K_TORSO],found[K_ARM_A],
             found[K_ARM_B],found[K_LEG_A],found[K_LEG_B],found[K_CIRCLE],found[K_AUX],defaults,invalid,ready,bad_seal,first_bad);
         if (!ready) familiar_invalid_log=now+5000;
     }
+#endif
     familiar_actors_ready=ready;
     familiar_actor_check=now+(ready ? 500u : 200u);
 }
 
+#if !PATCHOULI_PLAYER
 /* A resolved actor is not proof of a hit. Log the first observed HP decrease
  * per node group for this summon, leaving the game's damage path untouched. */
 static void familiar_log_hit(uint32_t generation,uint32_t node,int32_t before)
@@ -83,11 +90,12 @@ static void familiar_log_hit(uint32_t generation,uint32_t node,int32_t before)
         const unsigned group=koakuma_actors[i].group;
         if (familiar_life.hit_groups&(1u<<group)) return;
         familiar_life.hit_groups|=1u<<group;
-        api->log(owner,"[KOAKUMA-HIT] gen=%u entity=%08x group=%s node=%08x hp=%d->%d",
+        PW_LOG(api, owner,"[KOAKUMA-HIT] gen=%u entity=%08x group=%s node=%08x hp=%d->%d",
             generation,familiar_life.entity,names[group],node,before,familiar_life.health);
         return;
     }
 }
+#endif
 
 static void familiar_publish_end(void)
 {

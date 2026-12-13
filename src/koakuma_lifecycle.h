@@ -1,7 +1,11 @@
 /* This file is included once, after the native entity and encounter helpers. */
 #include "koakuma_actors.h"
 static const uint64_t familiar_share_key=UINT64_C(0x6b6f616b756d6131);
+#if PATCHOULI_PLAYER
+static ULONGLONG familiar_next_share;
+#else
 static ULONGLONG familiar_next_share,familiar_invalid_since,familiar_invalid_log,familiar_guard_log;
+#endif
 static unsigned familiar_cast_waves,familiar_cast_stage,familiar_recoveries;
 static uint32_t familiar_network,familiar_generation_counter,familiar_sequence;
 static void *familiar_world;
@@ -95,7 +99,9 @@ static void familiar_forget_instance(void)
     familiar_circle=0;familiar_network=0;familiar_world=NULL;
     familiar_cast_at=familiar_next_attack=familiar_next_spell=familiar_next_share=0;
     familiar_cast_stage=familiar_cast_waves=0;
+#if !PATCHOULI_PLAYER
     familiar_invalid_since=familiar_invalid_log=familiar_guard_log=0;
+#endif
     familiar_death_generation=0;familiar_spawned=false;
 }
 static void clear_familiar(bool despawn)
@@ -151,12 +157,14 @@ static bool familiar_guard_removal(uint32_t entity,bool budget)
         familiar_life.removed=true;
         familiar_life.removal_requested=now;
     }
+#if !PATCHOULI_PLAYER
     if (now>=familiar_guard_log || !live) {
         familiar_guard_log=now+5000;
-        api->log(owner,"[KOAKUMA-REMOVE] source=%s gen=%u entity=%08x network=%u unit=%08x hp=%d/%d life=%u protected=%u",
+        PW_LOG(api, owner,"[KOAKUMA-REMOVE] source=%s gen=%u entity=%08x network=%u unit=%08x hp=%d/%d life=%u protected=%u",
             budget ? "budget":"ordinary",familiar_life.generation,entity,familiar_network,familiar_life.unit,
             hp,max,life,live);
     }
+#endif
     return live;
 }
 static bool familiar_retired(void)
@@ -177,14 +185,18 @@ static bool familiar_retired(void)
 static void familiar_missing(ULONGLONG now,bool host)
 {
     if (!familiar_generation_current()) return;
+#if !PATCHOULI_PLAYER
     if (!familiar_invalid_since) familiar_invalid_since=now;
+#endif
     familiar_detach_pose();
+#if !PATCHOULI_PLAYER
     if (now>=familiar_invalid_log) {
         familiar_invalid_log=now+5000;
-        api->log(owner,"[KOAKUMA-MISSING] gen=%u entity=%08x unit=%08x net=%u hp=%d life=%u removal=%u age_ms=%llu",
+        PW_LOG(api, owner,"[KOAKUMA-MISSING] gen=%u entity=%08x unit=%08x net=%u hp=%d life=%u removal=%u age_ms=%llu",
             familiar_life.generation,familiar_life.entity,familiar_life.unit,familiar_network,
             familiar_life.health,familiar_life.life,familiar_life.removed,(unsigned long long)(now-familiar_invalid_since));
     }
+#endif
     if (!host || !familiar_owner() || familiar_world!=boss_world() || !familiar_retired()) {
         familiar_life.absent_since=0;
         if (familiar_life.state!=COMP_SPAWNING) familiar_life.state=COMP_MISSING;
@@ -197,14 +209,14 @@ static void familiar_missing(ULONGLONG now,bool host)
     if (familiar_life.state!=COMP_WAIT) {
         familiar_life.state=COMP_WAIT;
         familiar_next_spawn=now+(5000u << (familiar_recoveries<4 ? familiar_recoveries : 4));
-        api->log(owner,"[KOAKUMA-RETIRED] gen=%u retry_ms=%llu",familiar_life.generation,
+        PW_LOG(api, owner,"[KOAKUMA-RETIRED] gen=%u retry_ms=%llu",familiar_life.generation,
                  (unsigned long long)(familiar_next_spawn-now));
         return;
     }
     if (now<familiar_next_spawn || !boss.has_target) return;
     if (!familiar_restore_health) familiar_restore_health=companion_recovery_health(&familiar_life,FAMILIAR_HEALTH);
     ++familiar_recoveries;
-    api->log(owner,"[KOAKUMA-RECOVER] gen=%u hp=%d stage=%u",familiar_life.generation,familiar_restore_health,familiar_stage);
+    PW_LOG(api, owner,"[KOAKUMA-RECOVER] gen=%u hp=%d stage=%u",familiar_life.generation,familiar_restore_health,familiar_stage);
     familiar_forget_instance();
     familiar_life=(CompanionLife){.state=COMP_WAIT};
 }
@@ -259,7 +271,7 @@ static void summon_familiar(ULONGLONG now)
      * temporary failures of the next owner or world lookup. */
     if (!entity || entity==INVALID_ENTITY) {
         familiar_life.state=COMP_WAIT;
-        api->log(owner,"[KOAKUMA-SPAWN] gen=%u request failed",gen);return;
+        PW_LOG(api, owner,"[KOAKUMA-SPAWN] gen=%u request failed",gen);return;
     }
     if (familiar_request.event_entity==entity) familiar_life.spawn_update=familiar_request.update;
     familiar_life.entity=entity;familiar_world=world;
@@ -267,5 +279,5 @@ static void summon_familiar(ULONGLONG now)
     if (!familiar_stage) familiar_stage=1;
     InterlockedExchange(&familiar_entity,(LONG)entity);
     familiar_next_attack=now+3000;familiar_next_spell=now+6000;
-    api->log(owner,"[KOAKUMA-SPAWN] gen=%u entity=%08x restore=%d stage=%u",gen,entity,familiar_restore_health,familiar_stage);
+    PW_LOG(api, owner,"[KOAKUMA-SPAWN] gen=%u entity=%08x restore=%d stage=%u",gen,entity,familiar_restore_health,familiar_stage);
 }

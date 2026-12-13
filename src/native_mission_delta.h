@@ -118,7 +118,7 @@ static bool assassination_make_delta(HfRef template_delta)
         if (!restored || !record_bytes_match(table,arrays,sizeof arrays) ||
             !record_bytes_match(index_at,original_index,16)) {
             assassination_publication_fault=true;
-            api->log(owner,"[AS-TABLE] launch delta rollback unverified; custom entry disabled until session restart");
+            PW_LOG(api, owner,"[AS-TABLE] launch delta rollback unverified; custom entry disabled until session restart");
         }
         return false;
     }
@@ -127,5 +127,5 @@ static bool assassination_make_delta(HfRef template_delta)
     memcpy(assassination_delta_shape,delta,sizeof delta);memcpy(assassination_delta_parts,components,12u*original[0]);
     memcpy(assassination_delta_fields,moved[2]+12u*arrays[7],12u*member_count);
     assassination_delta_hive=hive;assassination_delta_timer=data_at;
-    api->log(owner,"[ASSASSINATION] 1500-second mission timer registered and verified");return true;
+    PW_LOG(api, owner,"[ASSASSINATION] 1500-second mission timer registered and verified");return true;
 }

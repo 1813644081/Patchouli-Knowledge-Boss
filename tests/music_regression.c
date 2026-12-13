@@ -93,7 +93,11 @@ int main(void)
     render(&mix,pcm,FADE_FRAMES+8,true);assert(mix.playing_final && pcm[2*(FADE_FRAMES+7)]==40);free(pcm);free(valid.wave);
     device_entered=CreateEventW(NULL,TRUE,FALSE,NULL);device_release=CreateEventW(NULL,TRUE,FALSE,NULL);assert(device_entered && device_release);
     assert(music_stream_start(NULL,NULL,false));assert(WaitForSingleObject(worker,2000)==WAIT_OBJECT_0);
+#if PATCHOULI_PLAYER
+    unsigned error=0,report=music_stream_events(&error);assert(!report && !worker && !active_job);
+#else
     unsigned error=0,report=music_stream_events(&error);assert((report&3)==3 && !worker && !active_job);
+#endif
     wchar_t *borrowed=_wcsdup(path);assert(borrowed);
     InterlockedExchange(&block_device,1);assert(music_stream_start(borrowed,path,false));
     borrowed[0]=0;free(borrowed); /* caller storage can disappear immediately */
@@ -113,7 +117,11 @@ int main(void)
         if (!worker && !pending_job) break;
         Sleep(5);
     }
+#if PATCHOULI_PLAYER
+    assert(!worker && !active_job && !pending_job && !device_error_seen && !error && !report);
+#else
     assert(!worker && !active_job && !pending_job && device_error_seen && error==MMSYSERR_BADDEVICEID);
+#endif
     music_stream_stop();music_stream_events(NULL);
     CloseHandle(device_entered);CloseHandle(device_release);
     assert(DeleteFileW(path));assert(RemoveDirectoryW(second));assert(RemoveDirectoryW(first));assert(RemoveDirectoryW(base));

@@ -119,12 +119,12 @@ static void spawn_native_prop(unsigned slot,unsigned kind,const float point[3],U
     request->busy=false;
     if (!valid) {
         p->deadline=0;prop_retry(p,now);
-        api->log(owner,"[PROP-REQUEST] slot=%u gen=%u failed retry_ms=%llu",slot,generation,p->retry_at-now);
+        PW_LOG(api, owner,"[PROP-REQUEST] slot=%u gen=%u failed retry_ms=%llu",slot,generation,p->retry_at-now);
         return;
     }
     InterlockedExchange(&p->entity,(LONG)entity);
     construct_observed(slot);
-    api->log(owner,"[PROP-REQUEST] slot=%u epoch=%u gen=%u entity=%08x hp_cap=%d",
+    PW_LOG(api, owner,"[PROP-REQUEST] slot=%u epoch=%u gen=%u entity=%08x hp_cap=%d",
         slot,epoch,generation,entity,p->restore_health);
 }
 
@@ -146,12 +146,14 @@ static bool guard_prop_removal(uint32_t entity,bool budget)
             if (p->seen_alive && (hp<=0 || life>=2)) p->killed=true;
         }
         if (!live && !budget) p->removal_seen=true;
+#if !PATCHOULI_PLAYER
         const ULONGLONG now=GetTickCount64();
         if (now>=p->next_guard_log || !live) {
             p->next_guard_log=now+5000;
-            api->log(owner,"[PROP-REMOVE] source=%s slot=%u gen=%u entity=%08x net=%u unit=%08x sampled=%u hp=%d life=%u protected=%u",
+            PW_LOG(api, owner,"[PROP-REMOVE] source=%s slot=%u gen=%u entity=%08x net=%u unit=%08x sampled=%u hp=%d life=%u protected=%u",
                 budget?"budget":"ordinary",i,p->generation,entity,p->network,p->unit,sampled,hp,life,live);
         }
+#endif
         return live;
     }
     return false;
@@ -165,20 +167,27 @@ static void observe_prop_kill(unsigned slot,const HfKillEvent *event)
         api->is_authority(owner,event->victim)!=1 ||
         !native_prop_health(event->victim,&hp,&life) || life>16 || (hp>0 && life<2)) return;
     watch_health(OBS_PROP+slot,event->victim,hp,life,0,0);
+#if !PATCHOULI_PLAYER
     death_evidence(event->victim,event,"notification");
+#endif
     p->killed=true;p->pose_ready=false;
 }
 static void prop_defeated(unsigned slot,ULONGLONG now)
 {
     NativeProp *p=&native_props[slot];
-    const uint32_t entity=(uint32_t)p->entity,generation=p->generation,epoch=p->epoch;
+    const uint32_t entity=(uint32_t)p->entity,epoch=p->epoch;
+#if !PATCHOULI_PLAYER
+    const uint32_t generation=p->generation;
+#endif
     const unsigned kind=p->kind;
     float point[3];memcpy(point,p->goal,sizeof point);
     if (prop_matches(p,NULL)) entity_position(entity,point);
     p->killed=true;p->pose_ready=false;
+#if !PATCHOULI_PLAYER
     death_evidence(entity,NULL,"prop-confirmed");
+#endif
     const unsigned cooldown=kind==PROP_TOWER ? tower_respawn_ms : 15000u;
-    api->log(owner,"[PROP-DEFEATED] slot=%u gen=%u entity=%08x cooldown_ms=%u",slot,generation,entity,cooldown);
+    PW_DEV(PW_LOG(api, owner,"[PROP-DEFEATED] slot=%u gen=%u entity=%08x cooldown_ms=%u",slot,generation,entity,cooldown));
     retire_native_prop(slot,true);
     if (epoch!=combat_epoch || encounter_over || last_spell.start || p->entity) return;
     if (slot<3) arcane_towers[slot].respawn_at=now+cooldown;
@@ -207,17 +216,19 @@ static void prop_missing(unsigned slot,ULONGLONG now,const char *why)
     const bool entering=p->state!=PROP_LOST;
     if (entering) {
         if (p->state==PROP_BOUND) p->deadline=now+6000;
-        p->state=PROP_LOST;p->next_notice=0;
+        p->state=PROP_LOST;PW_DEV(p->next_notice=0);
     }
     p->pose_ready=false;
     if (!prop_absent(p)) p->absent_since=0;
     else if (!p->absent_since) p->absent_since=now;
+#if !PATCHOULI_PLAYER
     if (now>=p->next_notice) {
         p->next_notice=now+5000;
-        api->log(owner,"[PROP-MISSING] slot=%u gen=%u entity=%08x net=%u unit=%08x reason=%s hp=%d seen=%u removal=%u absent_ms=%llu",
+        PW_LOG(api, owner,"[PROP-MISSING] slot=%u gen=%u entity=%08x net=%u unit=%08x reason=%s hp=%d seen=%u removal=%u absent_ms=%llu",
             slot,generation,entity,p->network,p->unit,why,p->health,p->seen_alive,p->removal_seen,
             p->absent_since ? now-p->absent_since : 0ULL);
     }
+#endif
     if (now<p->deadline) return;
     if (p->visual || p->anchor) detach_prop_graphic(slot);
     if (!prop_same(p,entity,generation) || !p->absent_since || now-p->absent_since<2000 ||
@@ -235,15 +246,17 @@ static void prop_missing(unsigned slot,ULONGLONG now,const char *why)
     if (epoch!=combat_epoch || encounter_over || last_spell.start || p->entity) return;
     p->restore_health=hp>0 ? hp : 0;p->failures=failures;
     prop_retry(p,now);
-    api->log(owner,"[PROP-RECOVER] slot=%u old_gen=%u old_entity=%08x hp_cap=%d retry_ms=%llu",
+    PW_LOG(api, owner,"[PROP-RECOVER] slot=%u old_gen=%u old_entity=%08x hp_cap=%d retry_ms=%llu",
         slot,generation,entity,p->restore_health,p->retry_at-now);
 }
 
 static void tick_native_props(ULONGLONG now)
 {
+#if !PATCHOULI_PLAYER
     static ULONGLONG next_prop_log;
     const bool log_props=PATCHOULI_DIAGNOSTICS && now>=next_prop_log;
     if (log_props) next_prop_log=now+1000u;
+#endif
     for (unsigned i=0;i<NATIVE_PROP_COUNT;++i) {
         NativeProp *p=&native_props[i];
         const uint32_t entity=(uint32_t)p->entity,generation=p->generation;
@@ -290,7 +303,7 @@ static void tick_native_props(ULONGLONG now)
         if (ready) {
             if (p->state!=PROP_BOUND) {
                 p->bound_at=now;
-                api->log(owner,"[PROP-BIND] slot=%u gen=%u entity=%08x net=%u unit=%08x hp=%d resumed=%u remote=%u",
+                PW_LOG(api, owner,"[PROP-BIND] slot=%u gen=%u entity=%08x net=%u unit=%08x hp=%d resumed=%u remote=%u",
                     i,generation,entity,p->network,p->unit,hp,was_lost,p->remote);
             }
             p->state=PROP_BOUND;p->absent_since=0;p->deadline=0;p->removal_seen=false;
@@ -302,8 +315,10 @@ static void tick_native_props(ULONGLONG now)
         native_prop_pose(id.unit,id.world,p->object);
         float point[3];
         if (!prop_same(p,entity,generation) || !p->pose_ready || !entity_position(entity,point)) continue;
-        if (log_props) api->log(owner,"[PROP-POSE] slot=%u entity=%08x unit=%08x goal=%.2f,%.2f,%.2f actual=%.2f,%.2f,%.2f",
+#if !PATCHOULI_PLAYER
+        if (log_props) PW_LOG(api, owner,"[PROP-POSE] slot=%u entity=%08x unit=%08x goal=%.2f,%.2f,%.2f actual=%.2f,%.2f,%.2f",
             i,entity,id.unit,p->goal[0],p->goal[1],p->goal[2],point[0],point[1],point[2]);
+#endif
         const HfRef graphic=p->kind==PROP_TOWER ? small_stone_visuals[METAL] : grimoire_resource;
         if (!p->visual && (ready || p->remote)) {
             const uint32_t visual=ground_visual(graphic,point,p->kind==PROP_TOWER ? tower_visual_scale : 1.8f,true);

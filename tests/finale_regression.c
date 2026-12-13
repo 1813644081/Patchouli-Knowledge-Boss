@@ -23,6 +23,24 @@ static float center36[3];
 static uint8_t rows36[8][64];
 static uint32_t sizes36[8],replays36;
 static unsigned landing_logs,warning_logs,firing_logs,impact_logs;
+/* The player DLL has no instrumentation. Observe the actual entrance into
+ * combat after a committed landing, even with a silent or absent logger. */
+static unsigned landed_state36(void)
+{
+    if (!PATCHOULI_PLAYER) return landing_logs;
+    CHECK(!landing_logs && !warning_logs && !firing_logs && !impact_logs);
+    return last_spell.start && !last_spell.waiting_target && !last_spell.descend_until &&
+           last_spell.next_ring && last_spell.next_bomb!=UINT64_MAX;
+}
+#if PATCHOULI_PLAYER
+static unsigned pending_marks36(void)
+{
+    unsigned pending=0;
+    for (unsigned i=0;i<FINALE_BOMB_LIMIT;++i) pending+=last_spell.barrage[i].due!=0;
+    CHECK(!abandoned36 && !warning_logs && !firing_logs && !impact_logs);
+    return pending;
+}
+#endif
 static void add_shot36(Trace36 *t,uint32_t type,const float *p,const float *d)
 {
     CHECK(t->count<15000 && type);
@@ -154,7 +172,7 @@ static void setup36(void)
     memcpy(hp_ext36+0x1c+0x14,&(int32_t){150000},4);
     target_count=1;memcpy(targets[0].foot,actual[1],12);targets[0].entity=43;
     encounter_over=false;visual_unit=90;last_finale_shared_stage=0;remote_finale_stage=remote_finale_tick=0;
-    last_circle=last_beam=0;share_size=0;metric_visual_live=0;encounter_written_count=0;
+    last_circle=last_beam=0;share_size=0;PW_DEV(metric_visual_live=0);encounter_written_count=0;
     memset(metric_visuals,0,sizeof metric_visuals);memset(pending_shared,0,sizeof pending_shared);
     memset(&finale_command,0,sizeof finale_command);memset(&finale_committed,0,sizeof finale_committed);
     memset(&actual36,0,sizeof actual36);memset(&reference36,0,sizeof reference36);
@@ -219,7 +237,11 @@ static void compare36(unsigned n,unsigned step,ULONGLONG from,bool variable)
         same3(a->pos,b->pos);
         if (a->removed) {CHECK(a->removed>=a->at+1500 && a->removed<=a->at+1750);++launched;}
     }
+#if PATCHOULI_PLAYER
+    CHECK(!warning_logs && !firing_logs && !landing_logs && !impact_logs);
+#else
     CHECK(warning_logs==actual36.warnings && firing_logs==launched);
+#endif
     if (step==1) {
         CHECK(last_spell.rings==70 && last_spell.bombs==41);
         CHECK(launched==40*(n?n:1) && actual36.impacts==launched*(n>2?8:10));
@@ -228,12 +250,24 @@ static void compare36(unsigned n,unsigned step,ULONGLONG from,bool variable)
     fixture_time=from+30000;
     tick_finale_barrage(&pool36,fixture_time,30000);
     expire_finale_bombs(fixture_time,true);
+#if PATCHOULI_PLAYER
+    CHECK(actual36.count==reference36.count && !pending_marks36());
+    for (unsigned i=0;i<actual36.warnings;++i) {
+        const ULONGLONG expected=reference36.marks[i].removed;
+        CHECK(actual36.marks[i].removed==(expected ? expected : fixture_time));
+    }
+#else
     CHECK(actual36.count==reference36.count && abandoned36==actual36.warnings-launched);
+#endif
     for (unsigned i=0;i<objects36;++i) CHECK(!alive36[i]);
     ++replays36;
     printf("R79 n=%u step=%u variable=%u seed=%llu rings=%u ring_shots=%u batches=%u warnings=%u launched=%u bombs=%u canceled=%u\n",
         n,step,variable,(unsigned long long)from,last_spell.rings,actual36.count-actual36.impacts,last_spell.bombs,
+#if PATCHOULI_PLAYER
+        actual36.warnings,launched,actual36.impacts,actual36.warnings-launched);
+#else
         actual36.warnings,launched,actual36.impacts,abandoned36);
+#endif
 }
 
 static FinaleHit accepted36(void)
@@ -274,12 +308,12 @@ static void landing36(void)
         if (f==40) {motion.count=0;}
         if (f==45) {motion.count=2;locate(0);}
         advance36(50);
-        CHECK(!actual36.count && !anchor_count36 && !landing_logs && !actual36.warnings);
+        CHECK(!actual36.count && !anchor_count36 && !landed_state36() && !actual36.warnings);
     }
     CHECK(fixture_time>predicted && last_spell.descend_until && !last_finale_shared_stage);
     drop_root36=false;
     for(unsigned f=0;f<40 && last_spell.descend_until;++f) advance36(50);
-    CHECK(!last_spell.descend_until && landing_logs==1 && last_spell.start==fixture_time);
+    CHECK(!last_spell.descend_until && landed_state36()==1 && last_spell.start==fixture_time);
     CHECK(last_spell.next_ring==fixture_time+370 && last_spell.next_bomb==fixture_time+540);
     CHECK(last_finale_shared_stage==1 && anchor_count36==1);
     same3(actual[0],(float[3]){11,-5,-3.95f});
@@ -300,22 +334,26 @@ static void landing36(void)
     while(fixture_time<launch-10) {advance36(10);CHECK(!actual36.impacts);}
     advance36(10);CHECK(actual36.impacts==10 && actual36.marks[0].removed==fixture_time);
     moon_impact(NULL,&(HfExplosionEvent){.source=42,.owner=42,.type=201,.position={10,11,0}},NULL);
+#if PATCHOULI_PLAYER
+    CHECK(!impact_logs && actual36.impacts==10 && actual36.marks[0].removed==fixture_time);
+#else
     CHECK(impact_logs==1 && last_spell.impacts==1 && last_spell.fired_points==1);
+#endif
     const unsigned rings=last_spell.rings;
     /* Intentionally keep the root away after landing. No firing aloft. */
     drop_root36=true;actual[0][2]=9;
     for(unsigned i=0;i<13;i++) advance36(50);
-    CHECK(last_spell.rings==rings && landing_logs==1);
+    CHECK(last_spell.rings==rings && landed_state36()==1);
     drop_root36=false;
     for(unsigned i=0;i<8;i++) advance36(50);
-    CHECK(last_spell.rings==rings+1 && landing_logs==1);
+    CHECK(last_spell.rings==rings+1 && landed_state36()==1);
     CHECK(!dead_writes36);
     start36(false);
     for(unsigned i=0;i<80;++i) {fixture_time+=50;tick_last_spell(fixture_time);}
-    CHECK(last_spell.waiting_target && !last_spell.rings && !last_spell.bombs && !landing_logs);
+    CHECK(last_spell.waiting_target && !last_spell.rings && !last_spell.bombs && !landed_state36());
     observed_players[0]=43;fixture_time+=100;tick_last_spell(fixture_time);CHECK(!last_spell.waiting_target);
-    for(unsigned i=0;i<95 && !landing_logs;++i) advance36(50);
-    CHECK(landing_logs==1 && !last_spell.rings);
+    for(unsigned i=0;i<95 && !landed_state36();++i) advance36(50);
+    CHECK(landed_state36()==1 && !last_spell.rings);
     same3(actual[0],(float[3]){11,-5,-3.95f});
     puts("PASS rc36 landing: target reacquisition, 22.15 m descent, gravity, animation rollback, moved rows, root/source/result, actual flight snapshot, one timer and fixed XY");
 }
@@ -353,10 +391,10 @@ static void guard36(void)
     const unsigned before=actual36.count;moon_bombardment(&pool36,targets[0].foot,1,false);CHECK(actual36.count==before);
     setup36();moon_bombardment(&pool36,targets[0].foot,1,false);CHECK(actual36.count==5);
     start36(true);
-    for(unsigned i=0;i<115 && !landing_logs;++i) {
+    for(unsigned i=0;i<115 && !landed_state36();++i) {
         fixture_time+=50;move_object(&motion,0,.05f,0,0,0);tick_last_spell(fixture_time);
     }
-    CHECK(landing_logs==1 && anchor_count36==1);
+    CHECK(landed_state36()==1 && anchor_count36==1);
     puts("PASS rc36 binding: reentrant changes, readonly, expired, attached, wrong mode/epoch/world, client and authority loss rejected");
 }
 static void timing36(void)
@@ -367,23 +405,43 @@ static void timing36(void)
     }
     CHECK(actual36.warnings==3 && !actual36.impacts);
     fixture_time=43300;tick_finale_barrage(&pool36,fixture_time,3300);
+#if PATCHOULI_PLAYER
+    CHECK(actual36.warnings==4 && pending_marks36()==2 && !actual36.impacts && actual36.marks[0].removed==43300 && actual36.marks[1].removed==43300);
+#else
     CHECK(actual36.warnings==4 && abandoned36==2 && !actual36.impacts);
+#endif
     const unsigned count=actual36.count;tick_finale_barrage(&pool36,fixture_time,3300);
     CHECK(actual36.count==count && actual36.warnings==4);
     fixture_time=43440;tick_finale_barrage(&pool36,fixture_time,3440);
     CHECK(actual36.impacts==10 && actual36.marks[2].removed==fixture_time);
     fixture_time=49000;tick_finale_barrage(&pool36,fixture_time,9000);
+#if PATCHOULI_PLAYER
+    CHECK(actual36.impacts==10 && actual36.warnings==5 && pending_marks36()==1 && actual36.marks[3].removed==49000);
+#else
     CHECK(actual36.impacts==10 && actual36.warnings==5 && abandoned36==3);
+#endif
     landed36(40000);missing_marker36=true;
     fixture_time=40540;tick_finale_barrage(&pool36,fixture_time,540);
+#if PATCHOULI_PLAYER
+    CHECK(!actual36.warnings && !pending_marks36() && !actual36.impacts);
+#else
     CHECK(!actual36.warnings && abandoned36==1);
+#endif
     missing_marker36=false;fixture_time=42040;tick_finale_barrage(&pool36,fixture_time,2040);
     CHECK(actual36.warnings==1 && !actual36.impacts);
     alive36[0]=false;fixture_time=43540;tick_finale_barrage(&pool36,fixture_time,3540);
+#if PATCHOULI_PLAYER
+    CHECK(!actual36.impacts && pending_marks36()==1 && !alive36[0]);
+#else
     CHECK(!actual36.impacts && abandoned36==2);
+#endif
     landed36(40000);fixture_time=40540;tick_finale_barrage(&pool36,fixture_time,540);
     impact_rounds_ready=false;fixture_time=42040;tick_finale_barrage(&pool36,fixture_time,2040);
+#if PATCHOULI_PLAYER
+    CHECK(!actual36.impacts && pending_marks36()==1 && actual36.marks[0].removed==fixture_time);
+#else
     CHECK(!actual36.impacts && abandoned36==1);
+#endif
     clear_finale_visuals();
     for(unsigned i=0;i<objects36;++i) CHECK(!alive36[i]);
     CHECK(!dead_writes36);
@@ -452,8 +510,8 @@ static void net36(void)
 static void finish36(void)
 {
     start36(true);
-    for(unsigned i=0;i<110 && !landing_logs;++i) advance36(50);
-    CHECK(landing_logs==1);
+    for(unsigned i=0;i<110 && !landed_state36();++i) advance36(50);
+    CHECK(landed_state36()==1);
     const ULONGLONG zero=last_spell.start;
     for (unsigned i=0;i<599;++i) advance36(50);
     CHECK(!last_spell.pulse_sent && !dead_writes36);

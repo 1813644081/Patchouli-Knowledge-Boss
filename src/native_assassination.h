@@ -46,12 +46,20 @@ static bool assassination_publication_fault;
  * operation before the standalone crash. */
 static bool assassination_complete_pending;
 static _Thread_local bool hunt_submitting;
+#if PATCHOULI_PLAYER
+static bool hunt_stage_submitted;
+#else
 static bool hunt_stage_submitted,hunt_stage_reported;
+#endif
+#if !PATCHOULI_PLAYER
 static ULONGLONG hunt_confirmation_due;
+#endif
 static uint32_t assassination_complete_victim;
 static uint32_t assassination_run_generation,assassination_pending_generation,assassination_pending_marker;
 static ULONGLONG assassination_retry;
+#if !PATCHOULI_PLAYER
 static bool assassination_layout_logged;
+#endif
 static uint32_t assassination_template_row, assassination_map_row, assassination_donor_level;
 static uint32_t assassination_entry_row=UINT32_MAX;
 /* This entry was actually offered on the user's N10 board in r1/r2.
@@ -89,7 +97,7 @@ static void assassination_place_monolith(void *spawn)
     assassination_spawn_original(&result,HF_ENTITY_MONOLITH,info);
     if (result && result!=INVALID_ENTITY) {
         assassination_monolith_requested=true;
-        api->log(owner,"[ASSASSINATION] Monolith %08x requested beside native hunt target",result);
+        PW_LOG(api, owner,"[ASSASSINATION] Monolith %08x requested beside native hunt target",result);
     }
 }
 #include "native_mission_write.h"
@@ -112,8 +120,10 @@ static uint8_t assassination_availability(const uint8_t *row,uint32_t area,uint3
     if (!assassination_installed || !read_value(row,0,&id,4) || id!=assassination_entry_id) return result;
     /* Custom entry availability belongs to this mod; outer native checks still
      * enforce faction, N10, mission kind and map compatibility. */
+#if !PATCHOULI_PLAYER
     static unsigned seen;
-    if (seen++<12) api->log(owner,"[AS-BOARD-ENABLE] id=%08x native=%u custom=1 operation=%08x",id,result,operation);
+    if (seen++<12) PW_LOG(api, owner,"[AS-BOARD-ENABLE] id=%08x native=%u custom=1 operation=%08x",id,result,operation);
+#endif
     return 1;
 }
 
@@ -123,10 +133,12 @@ static uint8_t assassination_eligibility(void *ctx,uint32_t area,uint32_t varian
     const uint8_t result=assassination_eligibility_original(ctx,area,variant,operation,row,faction,level,kind,map);
     uint32_t id=0;
     if (assassination_publication_fault && read_value(row,0,&id,4) && id==assassination_entry_id) return 0;
+#if !PATCHOULI_PLAYER
     static unsigned seen;
     if (assassination_installed && level==10 && seen<32 && read_value(row,0,&id,4) && id==assassination_entry_id) {
-        ++seen;api->log(owner,"[AS-BOARD-FILTER] id=%08x faction=%u level=%u kind=%u eligible=%u map=%u",id,faction,level,kind,result,map!=NULL);
+        ++seen;PW_LOG(api, owner,"[AS-BOARD-FILTER] id=%08x faction=%u level=%u kind=%u eligible=%u map=%u",id,faction,level,kind,result,map!=NULL);
     }
+#endif
     return result;
 }
 
@@ -170,6 +182,7 @@ static void assassination_fix_preview(void *cache)
 static void assassination_preview0(void *cache) {assassination_preview_original[0](cache);assassination_fix_preview(cache);}
 static void assassination_preview1(void *cache) {assassination_preview_original[1](cache);assassination_fix_preview(cache);}
 
+#if !PATCHOULI_PLAYER
 static void assassination_probe_text(const char *where,uint32_t id,const uint8_t *text)
 {
     if (!text) return;
@@ -186,15 +199,18 @@ static void assassination_probe_text(const char *where,uint32_t id,const uint8_t
     for (unsigned i=0;i<count;++i) if (seen[i]==id) return;
     if (count>=sizeof seen/sizeof seen[0]) return;
     seen[count++]=id;
-    api->log(owner,"[AS-TEXT-HIT] %s id=%08x %s",where,id,value);
+    PW_LOG(api, owner,"[AS-TEXT-HIT] %s id=%08x %s",where,id,value);
 }
+#endif
 
 static uint32_t assassination_ui_text_id(uint32_t id);
 static const uint8_t *assassination_text(uint32_t id)
 {
     const uint8_t *result=assassination_text_hook_original(id);
     if (!assassination_ui_active() || !result) return result;
+#if !PATCHOULI_PLAYER
     assassination_probe_text("text",id,result);
+#endif
     for (unsigned at=0x34;at<=0x3C;at+=4) {
         uint32_t native_id;memcpy(&native_id,assassination_definition_original+at,4);
         if (native_id && id==native_id) {
@@ -240,18 +256,22 @@ static uint32_t assassination_ui_text_id(uint32_t id)
         const uint8_t *label=assassination_text_hook_original(action);
         uint8_t first=0;
         if (!label || api->read((uintptr_t)label,&first,1) || !first) return id;
+#if !PATCHOULI_PLAYER
         static bool reported;
         if (!reported) {
             reported=true;
-            api->log(owner,"[AS-UI-ACTION] native=%08x own=%08x",id,action);
+            PW_LOG(api, owner,"[AS-UI-ACTION] native=%08x own=%08x",id,action);
         }
+#endif
         return action;
     }
     static struct {uint32_t id,mapped;} cache[64];static unsigned cursor;
     for (unsigned i=0;i<64;++i) if (id && cache[i].id==id) return cache[i].mapped;
     const uint8_t *text=assassination_text_hook_original(id);
     if (!text) return id;
+#if !PATCHOULI_PLAYER
     assassination_probe_text("ui",id,text);
+#endif
     char value[768]={0};
     /* These setters bypass game.dll's EngineText wrapper. Resolve the id here,
      * including variable templates; never rewrite another task outside scope. */
@@ -268,8 +288,10 @@ static uint32_t assassination_ui_text_id(uint32_t id)
     const uint32_t own=(uint32_t)(api->resource_hash(briefing ? "codex/ring_warden/objective/kill_patchouli#text" :
         "codex/ring_warden/objective/briefing#text")>>32)^(briefing ? 3u : 1u);
     if (!assassination_text_hook_original(own)) return id;
+#if !PATCHOULI_PLAYER
     static unsigned reported;
-    if (reported++<12) api->log(owner,"[AS-UI-TEXT] native=%08x own=%08x briefing=%u",id,own,briefing);
+    if (reported++<12) PW_LOG(api, owner,"[AS-UI-TEXT] native=%08x own=%08x briefing=%u",id,own,briefing);
+#endif
     cache[cursor++%64]=(typeof(cache[0])){id,own};
     return own;
 }
@@ -293,6 +315,7 @@ static HfRef assassination_fallback_icon(void)
     HfRef resource=0;memcpy(&resource,assassination_definition_original+0x40,8);return resource;
 }
 
+#if !PATCHOULI_PLAYER
 static void assassination_icon_log(unsigned method,HfRef request,HfRef icon,unsigned ready,bool bound)
 {
     /* Normal map traffic used up the old diagnostic budget before the first
@@ -302,10 +325,11 @@ static void assassination_icon_log(unsigned method,HfRef request,HfRef icon,unsi
     unsigned bit=1u<<(ready+(bound ? 4u : 0u));
     if (seen[surface][method]&bit) return;
     seen[surface][method]|=bit;
-    api->log(owner,"[AS-ICON-ROUTE] surface=%s method=%u request=%016llx icon=%016llx texture=%u material=%u bound=%u",
+    PW_LOG(api, owner,"[AS-ICON-ROUTE] surface=%s method=%u request=%016llx icon=%016llx texture=%u material=%u bound=%u",
         surface==2 ? "hud" : surface==1 ? "card" : "board",method,
         (unsigned long long)request,(unsigned long long)icon,ready&1u,(ready>>1u)&1u,bound);
 }
+#endif
 
 static bool assassination_icon_image(void *element,HfRef icon,HfRef frame,uint8_t zero)
 {
@@ -345,7 +369,9 @@ static bool assassination_present_icon(void *element,HfRef request,HfRef base,ui
     const HfRef frame=base && base!=assassination_icon && base!=assassination_board_icon ?
         base : assassination_fallback_icon();
     if (!element || !frame || !mission_sprite_original) {
+#if !PATCHOULI_PLAYER
         assassination_icon_log(method,request,icon,0,false);
+#endif
         return true;
     }
     /* The native sprite API is atlas-only. Never pass a loose texture to it,
@@ -357,8 +383,13 @@ static bool assassination_present_icon(void *element,HfRef request,HfRef base,ui
         if (can_get_resource(UINT64_C(0xcd4238c6a0c69e32),icon)) ready|=1u;
         if (can_get_resource(MATERIAL_RESOURCE_TYPE,icon)) ready|=2u;
     }
+#if PATCHOULI_PLAYER
+    if (ready==3 && mission_image_slot && mission_image_uv)
+        (void)assassination_icon_image(element,icon,frame,zero);
+#else
     const bool bound=ready==3 && mission_image_slot && mission_image_uv && assassination_icon_image(element,icon,frame,zero);
     assassination_icon_log(method,request,icon,ready,bound);
+#endif
     return true;
 }
 
@@ -425,6 +456,7 @@ static void assassination_stamps(void *a,void *b,void *pass)
     if (active) ++assassination_generation_scope;
     assassination_stamps_original(a,b,pass);
     if (active) --assassination_generation_scope;
+#if !PATCHOULI_PLAYER
     if (active) {
         bool found=false;
         const uintptr_t counts=slots>16 ? list-0xf0u : list+0x94u;
@@ -432,11 +464,12 @@ static void assassination_stamps(void *a,void *b,void *pass)
             uint32_t id,count;
             if (!read_value((void *)list,4u+i*4u,&id,sizeof id) || id!=assassination_stamp_id) continue;
             if (!read_value((void *)counts,i*4u,&count,sizeof count)) break;
-            api->log(owner,"[ASSASSINATION] native main target slot %u generated %u candidate stamps",i,count);
+            PW_LOG(api, owner,"[ASSASSINATION] native main target slot %u generated %u candidate stamps",i,count);
             found=true;
         }
-        if (!found) api->log(owner,"[ASSASSINATION] main target missing from generator objective list");
+        if (!found) PW_LOG(api, owner,"[ASSASSINATION] main target missing from generator objective list");
     }
+#endif
 }
 static void assassination_places(void *a,void *b,void *pass)
 {
@@ -446,7 +479,7 @@ static void assassination_places(void *a,void *b,void *pass)
     if (active) ++assassination_generation_scope;
     assassination_places_original(a,b,pass);
     if (active) --assassination_generation_scope;
-    if (active) api->log(owner,"[ASSASSINATION] native hunt location placement completed");
+    if (active) PW_LOG(api, owner,"[ASSASSINATION] native hunt location placement completed");
 }
 
 static uint32_t *assassination_spawn(uint32_t *out,uint64_t resource,void *spawn)
@@ -456,7 +489,7 @@ static uint32_t *assassination_spawn(uint32_t *out,uint64_t resource,void *spawn
         assassination_target_requested=true;
         assassination_place_monolith(spawn);
         resource=boss_resource;
-        api->log(owner,"[ASSASSINATION] native hunt target request redirected to Patchouli");
+        PW_LOG(api, owner,"[ASSASSINATION] native hunt target request redirected to Patchouli");
     }
     uint32_t *result=assassination_spawn_original(out,resource,spawn);
     if (authored && (!out || !*out || *out==INVALID_ENTITY)) assassination_target_requested=false;
@@ -469,9 +502,11 @@ static uint64_t assassination_native_spawn(void *manager,uint32_t entity,uint64_
     /* A null resource reaches the native spawn and crashes at game.dll+0x5813e8.
      * Refuse it before forwarding; the caller already treats 0 as a failed spawn. */
     if (!resource) {
+#if !PATCHOULI_PLAYER
         static unsigned null_seen;
         if (null_seen++ < 12)
-            api->log(owner,"[SPAWN-GUARD] null resource suppressed, entity %08x info %p",entity,(void*)info);
+            PW_LOG(api, owner,"[SPAWN-GUARD] null resource suppressed, entity %08x info %p",entity,(void*)info);
+#endif
         return 0;
     }
     if (native_assassination_active() && resource==hunt_objective_kind &&
@@ -481,17 +516,19 @@ static uint64_t assassination_native_spawn(void *manager,uint32_t entity,uint64_
         assassination_marker=entity;
         if (valid) {memcpy(assassination_anchor,point,sizeof point);assassination_anchor_ready=true;}
     }
+#if !PATCHOULI_PLAYER
     if (resource==assassination_stock_target && native_assassination_active()) {
         static unsigned seen;
-        if (seen++<12) api->log(owner,"[AS-HUNT-SPAWN] entity=%08x state=%u marker=%08x anchor=%u listed=%u reserved=%u",
+        if (seen++<12) PW_LOG(api, owner,"[AS-HUNT-SPAWN] entity=%08x state=%u marker=%08x anchor=%u listed=%u reserved=%u",
             entity,api->game_state ? api->game_state(owner) : 0,assassination_marker,
             assassination_anchor_ready,assassination_listed_target(entity),assassination_target_requested);
     }
+#endif
     if (native_assassination_active() && resource==boss_resource && !assassination_spawned_target) assassination_spawned_target=entity;
     const bool authored=resource==assassination_stock_target && assassination_authored_target(entity,info);
     if ((assassination_target_scope || authored) && resource==assassination_stock_target) {
         assassination_spawned_target=entity;resource=boss_resource;
-        api->log(owner,"[ASSASSINATION] authored Illuminate hunt target %08x -> Patchouli, original spawn/group retained",entity);
+        PW_LOG(api, owner,"[ASSASSINATION] authored Illuminate hunt target %08x -> Patchouli, original spawn/group retained",entity);
     }
     return assassination_native_spawn_original(manager,entity,resource,info,s5,s6);
 }
@@ -520,7 +557,7 @@ static void assassination_stage(void *ctx,uint32_t id,uint32_t stage)
     }
     const uint32_t run=assassination_run_generation;
     if (scoped) {
-        api->log(owner,"[ASSASSINATION] native hunt behavior stage %u marker=%08x run=%u",stage,marker,run);
+        PW_LOG(api, owner,"[ASSASSINATION] native hunt behavior stage %u marker=%08x run=%u",stage,marker,run);
         ++assassination_target_scope;
         if (stage==2) assassination_complete_pending=false;
     }
@@ -528,7 +565,7 @@ static void assassination_stage(void *ctx,uint32_t id,uint32_t stage)
     if (scoped) --assassination_target_scope;
     if (scoped && stage==2 && run==assassination_run_generation && marker==assassination_marker) {
         assassination_complete=true;
-        api->log(owner,"[ASSASSINATION] native kill objective complete");
+        PW_LOG(api, owner,"[ASSASSINATION] native kill objective complete");
     }
 }
 
@@ -543,7 +580,7 @@ static void assassination_force_complete(void)
     if (!hunt_registered() || boss.entity!=hunt_bound.entity || boss.network!=hunt_bound.network ||
         (current && (current!=hunt_bound.unit || !matches_boss(boss.entity))) ||
         (last_spell.start && !last_spell.finishing)) {
-        api->log(owner,"[AS-HUNT-END] no confirmed binding or finale unfinished run=%u marker=%08x entity=%08x bound=%u",
+        PW_LOG(api, owner,"[AS-HUNT-END] no confirmed binding or finale unfinished run=%u marker=%08x entity=%08x bound=%u",
             assassination_run_generation,assassination_marker,boss.entity,assassination_target_bound);
         return;
     }
@@ -551,8 +588,10 @@ static void assassination_force_complete(void)
     assassination_pending_generation=hunt_bound.generation;
     assassination_pending_marker=hunt_bound.marker;
     assassination_complete_pending=true;
+#if !PATCHOULI_PLAYER
     hunt_confirmation_due=GetTickCount64()+2500u;
-    api->log(owner,"[ASSASSINATION] boss death queued for native hunt completion, victim %08x marker=%08x run=%u",
+#endif
+    PW_LOG(api, owner,"[ASSASSINATION] boss death queued for native hunt completion, victim %08x marker=%08x run=%u",
              assassination_complete_victim,assassination_pending_marker,assassination_pending_generation);
 }
 
@@ -569,13 +608,17 @@ static void hunt_observe_submission(void *ctx)
     if (!hunt_stage_submitted || assassination_complete || !hunt_stage_number(ctx,&stage)) return;
     if (stage==2) {
         assassination_complete=true;
-        api->log(owner,"[AS-HUNT-END] native stage 2 observed marker=%08x run=%u",
+#if PATCHOULI_PLAYER
+    }
+#else
+        PW_LOG(api, owner,"[AS-HUNT-END] native stage 2 observed marker=%08x run=%u",
             assassination_marker,assassination_run_generation);
     } else if (!hunt_stage_reported) {
         hunt_stage_reported=true;
-        api->log(owner,"[AS-HUNT-END] awaiting native confirmation stage=%u marker=%08x run=%u",
+        PW_LOG(api, owner,"[AS-HUNT-END] awaiting native confirmation stage=%u marker=%08x run=%u",
             stage,assassination_marker,assassination_run_generation);
     }
+#endif
 }
 
 static bool assassination_flush_complete(void *ctx)
@@ -586,7 +629,7 @@ static bool assassination_flush_complete(void *ctx)
         assassination_marker!=assassination_pending_marker || !host_mission() ||
         !api->game_state || api->game_state(owner)!=HF_STATE_MISSION) {
         assassination_complete_pending=false;
-        api->log(owner,"[ASSASSINATION] stale completion rejected: task generation or target identity changed");
+        PW_LOG(api, owner,"[ASSASSINATION] stale completion rejected: task generation or target identity changed");
         return false;
     }
     uint32_t marker=0;
@@ -598,21 +641,21 @@ static bool assassination_flush_complete(void *ctx)
     if (stage==2) {
         assassination_complete_pending=false;
         assassination_complete=true;
-        api->log(owner,"[AS-HUNT-END] native stage 2 already active marker=%08x",marker);
+        PW_LOG(api, owner,"[AS-HUNT-END] native stage 2 already active marker=%08x",marker);
         return false;
     }
     /* Consume before entering the game. It can re-enter this callback, finish
      * naturally, or tear down the task while handling the stage transition. */
     const uint32_t run=assassination_run_generation;
     assassination_complete_pending=false;
-    api->log(owner,"[ASSASSINATION] boss death: applying native hunt stage 2, victim %08x marker=%08x run=%u",
+    PW_LOG(api, owner,"[ASSASSINATION] boss death: applying native hunt stage 2, victim %08x marker=%08x run=%u",
              assassination_complete_victim,marker,run);
     hunt_submitting=true;
     assassination_stage_original(ctx,412,2);
     hunt_submitting=false;
     if (run==assassination_run_generation && marker==assassination_marker) {
         hunt_stage_submitted=true;
-        api->log(owner,"[AS-HUNT-END] native stage 2 submitted for marker=%08x run=%u",marker,run);
+        PW_LOG(api, owner,"[AS-HUNT-END] native stage 2 submitted for marker=%08x run=%u",marker,run);
     }
     return true;
 }
@@ -711,15 +754,17 @@ static bool assassination_prepare_objective(void)
             uint32_t native_race;memcpy(&native_race,assassination_definition_original+0x10,4);
             if (native_race!=4) return false;
             assassination_definition_address=definition;
+#if !PATCHOULI_PLAYER
             for (unsigned at=0;at<sizeof assassination_definition_original;at+=16) {
                 uint64_t words[2];memcpy(words,assassination_definition_original+at,16);
-                api->log(owner,"[AS-NATIVE-DEF] +%02x %016llx %016llx",at,(unsigned long long)words[0],(unsigned long long)words[1]);
+                PW_LOG(api, owner,"[AS-NATIVE-DEF] +%02x %016llx %016llx",at,(unsigned long long)words[0],(unsigned long long)words[1]);
             }
 
-            api->log(owner,"[ASSASSINATION] main definition captured: levels %u-%u layouts %u/%u/%u/%u/%u",
+            PW_LOG(api, owner,"[ASSASSINATION] main definition captured: levels %u-%u layouts %u/%u/%u/%u/%u",
                 *(uint32_t *)(assassination_definition_original+0x24),*(uint32_t *)(assassination_definition_original+0x28),
                 assassination_definition_original[0x98],assassination_definition_original[0x99],
                 assassination_definition_original[0x9a],assassination_definition_original[0x9b],assassination_definition_original[0x9c]);
+#endif
         }
         if (read_value((void *)definition,0x24,levels,sizeof levels) &&
             levels[0]>=1 && levels[0]<=levels[1] && levels[1]<10) assassination_donor_level=levels[1];
@@ -728,24 +773,26 @@ static bool assassination_prepare_objective(void)
     if (!assassination_definition_address) return false;
     memcpy(&assassination_stock_target,donor+at,8);
     assassination_target_offset=at;
+#if !PATCHOULI_PLAYER
     for (unsigned i=0;i<162;++i) {
         uint32_t faction;memcpy(&faction,rows[i]+8,4);
         if ((faction&255u)!=4 || !rows[i][4]) continue;
         for (unsigned j=0;j<32;++j) {
             uint32_t oid,cls;memcpy(&oid,rows[i]+0x40+j*0x18,4);memcpy(&cls,rows[i]+0x4c+j*0x18,4);
             if (!oid || cls!=0) continue;
-            api->log(owner,"[AS-ILLUMINATE-MAIN] mission=%u objective=%08x",i,oid);
+            PW_LOG(api, owner,"[AS-ILLUMINATE-MAIN] mission=%u objective=%08x",i,oid);
         }
     }
     for (unsigned i=0;i<2;++i) {
         const unsigned r=i ? map_row : donor_row;
         uint64_t media[3];memcpy(media,rows[r]+0x348,sizeof media);
-        api->log(owner,"[AS-NATIVE-MEDIA] row=%u 348=%016llx 350=%016llx 358=%016llx",r,
+        PW_LOG(api, owner,"[AS-NATIVE-MEDIA] row=%u 348=%016llx 350=%016llx 358=%016llx",r,
             (unsigned long long)media[0],(unsigned long long)media[1],(unsigned long long)media[2]);
     }
+#endif
     assassination_template_row=donor_row;
     assassination_map_row=map_row;
-    api->log(owner,"[ASSASSINATION] native Illuminate Harvester stamp %08x, kill row %u, Illuminate map row %u; private target %016llx",
+    PW_LOG(api, owner,"[ASSASSINATION] native Illuminate Harvester stamp %08x, kill row %u, Illuminate map row %u; private target %016llx",
              assassination_stamp_id,donor_row,map_row,(unsigned long long)boss_resource);
     return true;
 }
@@ -765,10 +812,12 @@ static bool assassination_install_table(void)
     const unsigned template_row=assassination_template_row;
     const unsigned free_row=assassination_entry_row;
     if (free_row>=162 || template_row>=162 || assassination_map_row>=162 || free_row==template_row || free_row==assassination_map_row) {
+#if !PATCHOULI_PLAYER
         if (!assassination_layout_logged) {
-            api->log(owner,"[ASSASSINATION] no mission published: free slot=%u, kill template=%u (162=missing)",free_row,template_row);
+            PW_LOG(api, owner,"[ASSASSINATION] no mission published: free slot=%u, kill template=%u (162=missing)",free_row,template_row);
             assassination_layout_logged=true;
         }
+#endif
         return false;
     }
     uint32_t entry_id=0,map_faction=0,map_levels[2];
@@ -779,7 +828,7 @@ static bool assassination_install_table(void)
     if (assassination_published_at==destination &&
         memcmp(rows[free_row],assassination_original_row,sizeof assassination_original_row) &&
         memcmp(rows[free_row],assassination_published_row,sizeof assassination_published_row)) {
-        api->log(owner,"[AS-TABLE] mission row changed by another owner; publication refused");return false;
+        PW_LOG(api, owner,"[AS-TABLE] mission row changed by another owner; publication refused");return false;
     }
     uint8_t made[0x380];memcpy(made,rows[template_row],sizeof made);
     memcpy(made,rows[free_row],4);made[4]=1;
@@ -832,10 +881,12 @@ static bool assassination_install_table(void)
         memcpy(proposed[added],entries,sizeof entries);++added;
     }
     if (!added) {
+#if !PATCHOULI_PLAYER
         if (!assassination_layout_logged) {
-            api->log(owner,"[ASSASSINATION] no N10 Illuminate operation has room for mission row %u",free_row);
+            PW_LOG(api, owner,"[ASSASSINATION] no N10 Illuminate operation has room for mission row %u",free_row);
             assassination_layout_logged=true;
         }
+#endif
         return false;
     }
     if (!assassination_native_table_span(destination,sizeof made) || !record_bytes_match(destination,rows[free_row],sizeof made)) return false;
@@ -843,7 +894,7 @@ static bool assassination_install_table(void)
         if (!assassination_native_table_span(lists[i],sizeof originals[i]) || !record_bytes_match(lists[i],originals[i],sizeof originals[i])) return false;
     HfRef map_delta=0;memcpy(&map_delta,rows[assassination_map_row]+0x360,8);
     if (!assassination_make_delta(map_delta)) {
-        api->log(owner,"[AS-TABLE] private launch delta not ready; mission not published");return false;
+        PW_LOG(api, owner,"[AS-TABLE] private launch delta not ready; mission not published");return false;
     }
     memcpy(made+0x360,&assassination_delta,8);
     /* Recheck snapshots after delta preparation, before publishing any row. */
@@ -869,7 +920,7 @@ static bool assassination_install_table(void)
             !assassination_table_write(destination,rows[free_row],sizeof made)) restored=false;
         if (!restored) {
             assassination_publication_fault=true;
-            api->log(owner,"[AS-TABLE] rollback could not be verified; custom entry disabled until session restart");
+            PW_LOG(api, owner,"[AS-TABLE] rollback could not be verified; custom entry disabled until session restart");
         }
         return false;
     }
@@ -881,8 +932,8 @@ static bool assassination_install_table(void)
     memcpy(assassination_published_row,made,sizeof assassination_published_row);
     assassination_row=free_row;
     if (changed && assassination_definition_address && api->write(assassination_definition_address+0x40,&assassination_icon,8))
-        api->log(owner,"[ASSASSINATION] initial preview icon write failed");
-    if (changed) api->log(owner,"[ASSASSINATION] installed native hunt row=%u id=%08x N10 Illuminate operations=%u",free_row,id,added);
+        PW_LOG(api, owner,"[ASSASSINATION] initial preview icon write failed");
+    if (changed) PW_LOG(api, owner,"[ASSASSINATION] installed native hunt row=%u id=%08x N10 Illuminate operations=%u",free_row,id,added);
     return true;
 }
 
@@ -892,7 +943,7 @@ static void assassination_entities(HfMod *mod,HfEvent event,void *user)
     (void)mod;(void)event;(void)user;
     if (!assassination_records_ready) assassination_records_ready=assassination_prepare_objective();
     assassination_installed=assassination_install_table();
-    if (!assassination_installed) api->log(owner,"[ASSASSINATION] waiting for verified kill record and Illuminate layout");
+    if (!assassination_installed) PW_LOG(api, owner,"[ASSASSINATION] waiting for verified kill record and Illuminate layout");
 }
 
 static void assassination_state(HfMod *mod,const HfStateEvent *event,void *user)
@@ -905,19 +956,27 @@ static void assassination_state(HfMod *mod,const HfStateEvent *event,void *user)
     if (!leaving && !preparing) return;
     if (!assassination_set_target_filter(false) && hunt_filter_owned) {
         hunt_restore_retry=GetTickCount64()+500u;
-        api->log(owner,"[AS-HUNT-FILTER] restoration pending after mission transition");
+        PW_LOG(api, owner,"[AS-HUNT-FILTER] restoration pending after mission transition");
     }
     ++assassination_run_generation;
     assassination_complete=assassination_complete_pending=false;
+#if PATCHOULI_PLAYER
+    hunt_stage_submitted=false;
+#else
     hunt_stage_submitted=hunt_stage_reported=false;
+#endif
+#if !PATCHOULI_PLAYER
     hunt_filter_reason=hunt_binding_reason=NULL;
     hunt_confirmation_due=0;
+#endif
     assassination_complete_victim=assassination_pending_marker=assassination_pending_generation=0;
     assassination_spawned_target=assassination_marker=0;
     assassination_anchor_ready=assassination_target_requested=assassination_target_bound=false;
     assassination_monolith_requested=false;
     hunt_bound=(HuntBinding){0};
+#if !PATCHOULI_PLAYER
     hunt_binding_reports=hunt_filter_reports=0;
+#endif
     hunt_next_check=0;
     if (leaving) {
         assassination_enable_definition(false);
@@ -928,12 +987,14 @@ static void assassination_state(HfMod *mod,const HfStateEvent *event,void *user)
 static void assassination_tick(ULONGLONG now)
 {
     if (!encounter_can_begin()) return;
+#if !PATCHOULI_PLAYER
     if (hunt_confirmation_due && now>=hunt_confirmation_due) {
         hunt_confirmation_due=0;
         if (!assassination_complete && (assassination_complete_pending || hunt_stage_submitted))
-            api->log(owner,"[AS-HUNT-END] native confirmation pending marker=%08x run=%u queued=%u submitted=%u",
+            PW_LOG(api, owner,"[AS-HUNT-END] native confirmation pending marker=%08x run=%u queued=%u submitted=%u",
                 assassination_marker,assassination_run_generation,assassination_complete_pending,hunt_stage_submitted);
     }
+#endif
     if (hunt_filter_owned && !native_assassination_active() && now>=hunt_restore_retry) {
         hunt_restore_retry=now+1000u;
         assassination_set_target_filter(false);
@@ -973,7 +1034,9 @@ static void assassination_ready(void)
     AS_HOOK(0xFD9710u,"4C 8B DC 49 89 5B 10 49 89 73 20 57 48 81 EC A0 00 00 00",assassination_spawn,assassination_spawn_original);
     AS_HOOK(0x472F60u,"4C 8B DC 55 57 49 8D AB D8 FE FF FF 48 81 EC 18 02 00 00",assassination_update,assassination_update_original);
     AS_HOOK(0x48EE50u,"40 55 53 57 48 8D AC 24 30 FF FF FF 48 81 EC D0 01 00 00",assassination_stage,assassination_stage_original);
+#if !PATCHOULI_PLAYER
     AS_HOOK(0x5D6E30u,"48 89 5C 24 18 55 56 57 41 55 41 56 48 81 EC 90 00 00 00",assassination_count,assassination_count_original);
+#endif
     AS_HOOK(0x17C5FB0u,"80 B9 24 01 00 00 00 4C 8B C9 0F 85 13 01",assassination_preview0,assassination_preview_original[0]);
     AS_HOOK(0x17C60E0u,"80 B9 24 01 00 00 00 4C 8B C9 0F 85 13 01",assassination_preview1,assassination_preview_original[1]);
     AS_HOOK(0x143BF90u,"48 83 EC 28 4C 8B D9 39 91 10 01 00 00 0F 84",assassination_ui_text0,assassination_ui_text_original[0]);
@@ -1000,15 +1063,17 @@ static void assassination_ready(void)
     AS_IMAGE_HOOK(0xF8E530u,"48 89 54 24 10 48 89 4C 24 08 56 41 54 41 56",assassination_stamps,assassination_stamps_original);
     AS_IMAGE_HOOK(0xF8F1D0u,"48 89 5C 24 20 55 56 57 41 54 41 55 41 56 41 57",assassination_places,assassination_places_original);
 #undef AS_IMAGE_HOOK
-    api->log(owner,"[ASSASSINATION] icon hooks %u/%u/%u generation %u/%u",
+#if !PATCHOULI_PLAYER
+    PW_LOG(api, owner,"[ASSASSINATION] icon hooks %u/%u/%u generation %u/%u",
         mission_sprite_original!=NULL,mission_image_original!=NULL,mission_base_original!=NULL,
         assassination_stamps_original!=NULL,assassination_places_original!=NULL);
-    api->log(owner,"[ASSASSINATION] native hooks: request=%u create=%u update=%u stage=%u text=%u",
+    PW_LOG(api, owner,"[ASSASSINATION] native hooks: request=%u create=%u update=%u stage=%u text=%u",
         assassination_spawn_original!=NULL,assassination_native_spawn_original!=NULL,
         assassination_update_original!=NULL,assassination_stage_original!=NULL,assassination_text_original!=NULL);
-    api->log(owner,"[ASSASSINATION] board availability=%u eligibility=%u stable entry=%08x",
+    PW_LOG(api, owner,"[ASSASSINATION] board availability=%u eligibility=%u stable entry=%08x",
         assassination_availability_original!=NULL,assassination_eligibility_original!=NULL,assassination_entry_id);
-    api->log(owner,"[ASSASSINATION] native target binding=%u counter=%u",assassination_add_target!=NULL,assassination_count_original!=NULL);
+    PW_LOG(api, owner,"[ASSASSINATION] native target binding=%u counter=%u",assassination_add_target!=NULL,assassination_count_original!=NULL);
+#endif
 }
 
 static bool register_native_assassination(void)

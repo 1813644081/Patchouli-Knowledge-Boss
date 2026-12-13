@@ -5,18 +5,22 @@ enum { HUNT_RECORD_BYTES=2768 };
 static const HfRef hunt_objective_kind=UINT64_C(0x52B7F9E280503F1D);
 static const HfRef hunt_stock_kind=UINT64_C(0x965EAE5A51ACDD4A);
 static bool hunt_filter_owned;
+#if !PATCHOULI_PLAYER
 static unsigned hunt_filter_reports;
 static const char *hunt_filter_reason;
+#endif
 static ULONGLONG hunt_restore_retry;
 static bool hunt_filter_error(const char *reason,uintptr_t record,HfRef previous,DWORD protection)
 {
+#if !PATCHOULI_PLAYER
     if (hunt_filter_reason && !strcmp(hunt_filter_reason,reason)) return false;
     hunt_filter_reason=reason;
     if (hunt_filter_reports++<12)
-        api->log(owner,"[AS-HUNT-FILTER] %s run=%u marker=%08x entity=%08x record=%p offset=%zu protection=%08lx previous=%016llx stock=%016llx unit=%016llx",
+        PW_LOG(api, owner,"[AS-HUNT-FILTER] %s run=%u marker=%08x entity=%08x record=%p offset=%zu protection=%08lx previous=%016llx stock=%016llx unit=%016llx",
             reason,assassination_run_generation,assassination_marker,assassination_spawned_target,
             (void *)record,assassination_target_offset,(unsigned long)protection,(unsigned long long)previous,
             (unsigned long long)assassination_stock_target,(unsigned long long)unit_resource);
+#endif
     return false;
 }
 
@@ -103,8 +107,8 @@ static bool assassination_set_target_filter(bool enabled)
     /* Keep restoration armed even when the SDK result cannot be verified. */
     if (enabled) hunt_filter_owned=true;
     if (!hunt_write_ref(at,previous,desired,true)) return false;
-    hunt_filter_owned=enabled;hunt_filter_reason=NULL;
-    api->log(owner,"[AS-HUNT-FILTER] %s verified run=%u marker=%08x entity=%08x offset=%zu protection=%08lx",
+    hunt_filter_owned=enabled;PW_DEV(hunt_filter_reason=NULL);
+    PW_LOG(api, owner,"[AS-HUNT-FILTER] %s verified run=%u marker=%08x entity=%08x offset=%zu protection=%08lx",
         enabled ? "target" : "restore",assassination_run_generation,assassination_marker,
         assassination_spawned_target,off,(unsigned long)protection);
     return true;

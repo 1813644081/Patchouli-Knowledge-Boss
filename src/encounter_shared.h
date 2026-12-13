@@ -2,7 +2,9 @@
  * the agreed encounter namespace, so old rows cannot drive a new battle. */
 static uint64_t encounter_written_keys[HF_SHARE_ROWS];
 static unsigned encounter_written_count;
+#if !PATCHOULI_PLAYER
 static ULONGLONG next_share_failure;
+#endif
 static struct {uint64_t key;uint8_t value[HF_SHARE_VALUE_MAX];uint32_t bytes;bool used;} pending_shared[HF_SHARE_ROWS];
 static unsigned pending_share_cursor;
 static ULONGLONG next_shared_retry;
@@ -13,7 +15,7 @@ static void queue_shared_retry(uint64_t key,const void *data,uint32_t bytes)
         if (pending_shared[i].used && pending_shared[i].key==key) {slot=i;break;}
         if (!pending_shared[i].used && slot==HF_SHARE_ROWS) slot=i;
     }
-    if (slot==HF_SHARE_ROWS) {api->log(owner,"[NET-SHARE] retry queue exhausted");return;}
+    if (slot==HF_SHARE_ROWS) {PW_LOG(api, owner,"[NET-SHARE] retry queue exhausted");return;}
     pending_shared[slot].key=key;pending_shared[slot].bytes=bytes;pending_shared[slot].used=true;
     if (bytes) memcpy(pending_shared[slot].value,data,bytes);
 }
@@ -58,10 +60,12 @@ static int encounter_share_set(HfMod *mod,uint64_t key,const void *data,uint32_t
         forget_shared_retry(key);remember_shared_result(key,bytes);
     } else {
         queue_shared_retry(key,data,bytes);
+#if !PATCHOULI_PLAYER
         if (GetTickCount64()>=next_share_failure) {
             next_share_failure=GetTickCount64()+5000u;
-            api->log(owner,"[NET-SHARE] state publish failed; retained for retry, rows=%u",encounter_written_count);
+            PW_LOG(api, owner,"[NET-SHARE] state publish failed; retained for retry, rows=%u",encounter_written_count);
         }
+#endif
     }
     return result;
 }
@@ -78,9 +82,9 @@ static void clear_encounter_rows(void)
         for (unsigned i=0;i<encounter_written_count;++i) {
             if (api->share_set(owner,encounter_written_keys[i],NULL,0)) {
                 queue_shared_retry(encounter_written_keys[i],NULL,0);
-                api->log(owner,"[NET-SHARE] cleanup refused row=%016llx",(unsigned long long)encounter_written_keys[i]);
+                PW_LOG(api, owner,"[NET-SHARE] cleanup refused row=%016llx",(unsigned long long)encounter_written_keys[i]);
             } else forget_shared_retry(encounter_written_keys[i]);
         }
     }
-    encounter_written_count=0;next_share_failure=0;
+    encounter_written_count=0;PW_DEV(next_share_failure=0);
 }

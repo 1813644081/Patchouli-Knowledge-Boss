@@ -144,7 +144,7 @@ static void replicated_fire_projectile(void *system,uint32_t type,const float *o
     queued->fired=GetTickCount64();
     remember_host_shot(queued);
     if (wire_count<WIRE_QUEUE) {wire_queue[(wire_head+wire_count)%WIRE_QUEUE]=*queued;++wire_count;}
-    else {++wire_dropped;}
+    else {PW_DEV(++wire_dropped);}
 }
 
 static void replicate_shot_end(uint32_t ticket)
@@ -183,7 +183,7 @@ static void tick_combat_transport(ULONGLONG now)
         }
         if (!combat_send(HF_TO_ALL,&packet,WIRE_HEADER+packet.count*sizeof(WireShot))) {
             wire_head=(wire_head+packet.count)%WIRE_QUEUE;wire_count-=packet.count;
-        } else {++wire_send_failures;next_wire_flush=now+100u;}
+        } else {PW_DEV(++wire_send_failures);next_wire_flush=now+100u;}
         return;
     }
     uint32_t snapshot[3];

@@ -17,7 +17,11 @@ typedef struct {
     void *object;
     int32_t restore_health;
     unsigned failures;
+#if PATCHOULI_PLAYER
+    ULONGLONG absent_since,retry_at,last_packet,bound_at;
+#else
     ULONGLONG absent_since,retry_at,next_notice,next_guard_log,last_packet,bound_at;
+#endif
     bool removal_seen,remote,remote_hold,retiring;
 
     uint32_t retiring_entity,retiring_unit,retiring_network;

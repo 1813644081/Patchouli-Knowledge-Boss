@@ -59,7 +59,9 @@ static void test_root35(void)
         if (tick==220) {hp32(11000,0);next32(1);CHECK(familiar_stage==2);}
     }
     CHECK(travel>8 && scene_updates35>=900 && local_writes35>=900);
+#if !PATCHOULI_PLAYER
     CHECK(!flight.rebases);
+#endif
     float keep[3];memcpy(keep,actual[1],12);
     /* The copied component descriptor may differ in address. Nothing may
      * apply to a stale, linked, moved, dead or authority-lost row. */
@@ -84,7 +86,9 @@ static void test_root35(void)
         fixture_time+=20;tick_familiar_flight(fixture_time);
         CHECK(familiar_distance(flight.position,keep)<.081f);
     }
+#if !PATCHOULI_PLAYER
     CHECK(flight.rebases>0 && flight.unconfirmed>0);
+#endif
     ignore35=false;
     for (unsigned i=0;i<80;++i) {fixture_time+=20;tick_familiar_flight(fixture_time);}
     CHECK(familiar_distance(actual[1],keep)>.1f);

@@ -115,7 +115,7 @@ static unsigned impact_multiplier(HitRegion region)
     return region == HIT_HEAD ? 300u : region == HIT_LIMB ? 75u : 100u;
 }
 
-static unsigned hit_armor(HitRegion region)
+static inline unsigned hit_armor(HitRegion region)
 {
     return region == HIT_HEAD ? ARMOR_HEAD : region == HIT_LIMB ? ARMOR_LIMB : ARMOR_TORSO;
 }

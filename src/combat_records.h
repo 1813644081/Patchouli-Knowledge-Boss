@@ -35,7 +35,7 @@ static bool set_health_armor(HfHealth *health,uint32_t body,uint32_t head,const 
         head_zone=(uintptr_t)zone_of_node(0,health,UINT32_C(0x8c5570c9));
         const uintptr_t torso_zone=(uintptr_t)zone_of_node(0,health,UINT32_C(0x37ef0820));
         if (!health_zone_address(health,head_zone) || !health_zone_address(health,torso_zone) || head_zone==torso_zone) {
-            api->log(owner,"[INIT] %s head/torso Health zone mapping unavailable",label);return false;
+            PW_LOG(api, owner,"[INIT] %s head/torso Health zone mapping unavailable",label);return false;
         }
     }
     for (unsigned i=0;i<HEALTH_ZONE_COUNT;++i) {
@@ -98,7 +98,7 @@ static void prepare_combat_records(HfMod *mod,HfEvent event,void *user)
         uint32_t stride=0;
         donors[c]=(void *)api->component_record(names[c],HF_ENTITY_ELEVATED_OVERSEER,&stride);
         if (!donors[c] || stride<sizes[c]) {
-            api->log(owner,"[INIT] donor %s layout unavailable",names[c]);return;
+            PW_LOG(api, owner,"[INIT] donor %s layout unavailable",names[c]);return;
         }
     }
     void *records[12];size_t record_sizes[12];unsigned count=0;
@@ -109,13 +109,13 @@ static void prepare_combat_records(HfMod *mod,HfEvent event,void *user)
         void *parts[]={health[i],inventory[i],i<2 ? (behavior[i]=hf_record(mod,required[i],HfBehavior)) : NULL};
         for (unsigned c=0;c<(i<2 ? 3u : 2u);++c) {
             if (!writable_record(parts[c],sizes[c])) {
-                api->log(owner,"[INIT] private %s unavailable/read-only at slot %u",names[c],i);return;
+                PW_LOG(api, owner,"[INIT] private %s unavailable/read-only at slot %u",names[c],i);return;
             }
             for (unsigned d=0;d<3;++d) if (record_ranges_overlap(parts[c],sizes[c],donors[d],sizes[d])) {
-                api->log(owner,"[INIT] %s aliases a vanilla record at slot %u",names[c],i);return;
+                PW_LOG(api, owner,"[INIT] %s aliases a vanilla record at slot %u",names[c],i);return;
             }
             for (unsigned j=0;j<count;++j) if (record_ranges_overlap(parts[c],sizes[c],records[j],record_sizes[j])) {
-                api->log(owner,"[INIT] private component records overlap at slot %u",i);return;
+                PW_LOG(api, owner,"[INIT] private component records overlap at slot %u",i);return;
             }
             records[count]=parts[c];record_sizes[count++]=sizes[c];
         }
@@ -130,7 +130,7 @@ static void prepare_combat_records(HfMod *mod,HfEvent event,void *user)
         api->read((uintptr_t)private_shield,&shield_copy,sizeof shield_copy) ||
         !read_value(shield_donor,SHIELD_NODE,&carrier_node,sizeof carrier_node) ||
         !configure_private_shield(&shield_copy,EARLY_PHASE_SHIELD/shield_damage_scale,carrier_node)) {
-        api->log(owner,"[INIT] required private native shield record/layout unavailable; encounter disabled");return;
+        PW_LOG(api, owner,"[INIT] required private native shield record/layout unavailable; encounter disabled");return;
     }
     for (unsigned i=0;i<count;++i) if (record_ranges_overlap(private_shield,sizeof(HfShield),records[i],record_sizes[i])) return;
     /* Only validate a copy here: reloading entity data while a phase shield is
@@ -153,13 +153,15 @@ static void prepare_combat_records(HfMod *mod,HfEvent event,void *user)
             !set_health_armor(health[i],i==2 ? ARMOR_SMALL_STONE : 0,0,"construct")) goto write_failed;
     }
     runtime_records_ready=true;
+#if !PATCHOULI_PLAYER
     if (!combat_records_logged) {
-        api->log(owner,"[INIT] 13 private records verified; receivers %u/%u, circle armor %u/share 0.5",
+        PW_LOG(api, owner,"[INIT] 13 private records verified; receivers %u/%u, circle armor %u/share 0.5",
             receivers[0],receivers[1],ARMOR_MAGIC_CIRCLE);
         combat_records_logged=true;
     }
     hit_receiver_logged=receivers[0]!=0;
+#endif
     return;
 write_failed:
-    api->log(owner,"[INIT] private combat record write/readback failed; encounter disabled");
+    PW_LOG(api, owner,"[INIT] private combat record write/readback failed; encounter disabled");
 }

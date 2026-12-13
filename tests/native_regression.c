@@ -637,16 +637,28 @@ int main(void)
     assert(!phase_shield_entity && !phase_shield_unit && !shield_has_native_body && !boss.shield &&
         boss.shield_recover_at==20000+SHIELD_RECOVERY_MS && fixture_remove_count==3);
     assert(metric_visual_add(123,world,0xABCD) && metric_visual_add(123,world,0xABCD));
+#if PATCHOULI_PLAYER
+    assert(metric_visuals[0].unit==123 && metric_visuals[0].world==world && !metric_visuals[1].unit);
+#else
     assert(metric_visual_live==1 && metric_visual_created==1);
+#endif
     remove_visual_unit(123,0xABCD);assert(destroyed_visuals==1 && hidden_visuals==1);
+#if PATCHOULI_PLAYER
+    assert(metric_visuals[0].unit==123); /* pending native destruction */
+#else
     assert(metric_visual_live==1 && metric_visuals[0].retiring); /* queued/native acknowledgement has not arrived */
+#endif
     fixture_core.world_count=0;
     assert(!remove_native_identity(&identity) && native_prop_retired(prop) && !prop->retiring_entity);
     assert(!stone_slot_occupied(0));
     remove_visual_unit(123,0xABCD);assert(destroyed_visuals==1 && hidden_visuals==1);
+#if PATCHOULI_PLAYER
+    metric_sweep_cursor=0;metric_sweep_visuals();assert(!metric_visuals[0].unit);
+#else
     metric_sweep_cursor=0;metric_sweep_visuals();assert(!metric_visual_live && metric_world_reclaimed==1 && metric_visual_released==1);
     MetricTimer measured=metric_begin(.016f);metric_finish(&measured);assert(metric_frame_count==1 && metric_cpu_ms[0]>=0);
     measured=metric_begin(NAN);metric_finish(&measured);assert(metric_frame_count==1 && metric_frame_cursor==1);
+#endif
     VirtualFree(first,0,MEM_RELEASE);VirtualFree(second,0,MEM_RELEASE);
     test_prop_pose();
     test_rear_circle();

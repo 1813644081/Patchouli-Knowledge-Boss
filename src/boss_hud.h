@@ -117,5 +117,5 @@ static void register_boss_hud(void)
     const HfScreen screen={.size=sizeof screen,.name="Patchouli Boss HUD",.key=0,.flags=0,.draw=draw_boss_hud};
     boss_hud_screen=api->add_screen(owner,&screen);
     if (api->ui_open) boss_warning_screen=api->ui_open(owner,boss_warning_xaml,HF_UI_OVERLAY);
-    api->log(owner,"Boss non-modal HUD registration %d",boss_hud_screen);
+    PW_LOG(api, owner,"Boss non-modal HUD registration %d",boss_hud_screen);
 }

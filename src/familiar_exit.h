@@ -151,7 +151,7 @@ static void familiar_begin_exit(ULONGLONG now,bool host)
         emit_arcane_burst(root,stone_burst_resources[FIRE],5.0f,now);
         emit_arcane_burst(root,moon_ring_resource,6.5f,now);
     }
-    api->log(owner,"[KOAKUMA-EXIT] gen=%u entity=%08x host=%u source=%s echo=%08x duration_ms=%u bound=%u named_disabled=%u",
+    PW_LOG(api, owner,"[KOAKUMA-EXIT] gen=%u entity=%08x host=%u source=%s echo=%08x duration_ms=%u bound=%u named_disabled=%u",
         familiar_dead.generation,familiar_life.entity,host,recent?"live":have_root?"root":"missing",
         (uint32_t)familiar_echo_unit,FAMILIAR_EXIT_MS,bound,disabled);
 }
@@ -166,6 +166,6 @@ static void familiar_exit_tick(ULONGLONG now)
      * all kill callbacks have returned. A reused descriptor is never removed. */
     const NativeIdentity identity=familiar_dead.identity;
     const bool queued=remove_native_identity(&identity);
-    api->log(owner,"[KOAKUMA-EXIT] gen=%u entity=%08x echo_released=%u retire_queued=%u",
+    PW_LOG(api, owner,"[KOAKUMA-EXIT] gen=%u entity=%08x echo_released=%u retire_queued=%u",
         familiar_dead.generation,identity.entity,!familiar_echo_unit,queued);
 }

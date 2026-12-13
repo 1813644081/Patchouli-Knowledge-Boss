@@ -42,14 +42,22 @@ typedef struct {
 typedef struct {
     FlightSweep sweep;
     uint32_t epoch,generation,unit,attempt;
+#if PATCHOULI_PLAYER
+    ULONGLONG frame,retry;
+#else
     ULONGLONG frame,retry,log_at;
+#endif
     float position[3],angle,speed,look[2];
     int sign;
     unsigned mode;
     bool initialized,low_only;
     float remote_start[3],remote_goal[3];
+#if PATCHOULI_PLAYER
+    ULONGLONG received;
+#else
     ULONGLONG received,root_log;
     unsigned rebases,unconfirmed;
+#endif
     float observed_speed;
 } FamiliarFlight;
 static FamiliarFlight flight;
@@ -59,13 +67,17 @@ static void reset_flight(void)
     InterlockedExchange(&familiar_root_active,0);
     memset(&flight,0,sizeof flight);
 }
+#if PATCHOULI_PLAYER
+#define flight_note(state,now) ((void)0)
+#else
 static void flight_note(const char *state,ULONGLONG now)
 {
     if (flight.log_at>now) return;
     flight.log_at=now+900;
-    api->log(owner,"[FAMILIAR-NAV] %s gen=%u mode=%u side=%d pos=%.2f,%.2f,%.2f blocked_mask=%x",
+    PW_LOG(api, owner,"[FAMILIAR-NAV] %s gen=%u mode=%u side=%d pos=%.2f,%.2f,%.2f blocked_mask=%x",
         state,flight.generation,flight.mode,flight.sign,flight.position[0],flight.position[1],flight.position[2],flight.sweep.hits);
 }
+#endif
 static void flight_contact(const float *where)
 {
     FlightSweep *s=&flight.sweep;

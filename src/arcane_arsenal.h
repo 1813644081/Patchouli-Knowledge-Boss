@@ -148,16 +148,18 @@ static void enable_rear_circle_actors(uint32_t unit)
         if (!duplicate) actors[count++]=actor;
     }
     if (count) enable_unit_actors(actors,count,1);
+#if !PATCHOULI_PLAYER
     static uint32_t reported[2],reported_count[2];
     const unsigned slot=unit==(uint32_t)familiar_unit ? 1u : 0u;
     if (reported[slot]!=unit || reported_count[slot]!=count) {
-        api->log(owner,"%s rear-circle bone %u, native hit actors %u/%u on unit %08x",slot ? "Koakuma" : "Patchouli",REAR_CIRCLE_NODE_INDEX,count,expected,unit);
+        PW_LOG(api, owner,"%s rear-circle bone %u, native hit actors %u/%u on unit %08x",slot ? "Koakuma" : "Patchouli",REAR_CIRCLE_NODE_INDEX,count,expected,unit);
         const HfHealth *record=api->record ? hf_record(owner,familiar ? familiar_resource : boss_resource,HfHealth) : NULL;
-        api->log(owner,"[SEAL-BODY] role=%s epoch=%u unit=%08x actors=%u/%u verified=%u",
+        PW_LOG(api, owner,"[SEAL-BODY] role=%s epoch=%u unit=%08x actors=%u/%u verified=%u",
             familiar ? "koakuma" : "boss",combat_epoch,unit,count,expected,
             count==expected && seal_tables_valid(record,familiar));
         reported[slot]=unit;reported_count[slot]=count;
     }
+#endif
 }
 
 static void configure_laser(void)
@@ -282,7 +284,7 @@ static void tick_arsenal(ULONGLONG now)
                         arcane_towers[i].respawn_at=now+1500u;
                         if (native_props[i].entity) {
                             arcane_towers[i].health=TOWER_HEALTH;arcane_towers[i].hit_logged=false;
-                            api->log(owner,"[TOWER-GROUND] slot=%u floor=%.2f center=%.2f, independent native probe",i,floor[2],arcane_towers[i].origin[2]);
+                            PW_LOG(api, owner,"[TOWER-GROUND] slot=%u floor=%.2f center=%.2f, independent native probe",i,floor[2],arcane_towers[i].origin[2]);
                         }
                     } else if (!pending) {
                         const unsigned attempt=arcane_towers[i].placement_attempt++;
