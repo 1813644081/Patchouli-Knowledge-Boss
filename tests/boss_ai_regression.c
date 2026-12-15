@@ -30,9 +30,11 @@ static uint8_t share_bytes[64];static uint32_t share_size;static int share_error
 static int memory_read(uintptr_t p,void *out,size_t n) {if (!p || read_fail) return 1;memcpy(out,(void *)p,n);return 0;}
 static void quiet_log(HfMod *m,const char *format,...) {(void)m;(void)format;}
 static int is_authority(HfMod *m,uint32_t e) {(void)m;(void)e;return authority;}
+#include "boss_sweep.h"
 static uintptr_t global(HfMod *m,const char *name)
 {
     (void)m;
+    if (!strcmp(name,"ProjectileSystem")) return (uintptr_t)&path_pool_ptr;
     if (!strcmp(name,"MotionManager")) return (uintptr_t)&motion_ptr;
     if (!strcmp(name,"GameMode")) return (uintptr_t)&mode_ptr;
     if (!strcmp(name,"EngineCore")) return (uintptr_t)&core_ptr;
@@ -120,7 +122,7 @@ static void reset(void)
     map_setup((uint8_t *)&health+0x1030,health_buckets,43,0);health_buckets[44%8][0]=44;health_buckets[44%8][1]=1;
     memcpy(health_records+0x14,&(int32_t){100},4);memcpy(health_records+0x1B8+0x14,&(int32_t){100},4);
     unit_from_handle=unit;unit_resource_name=resource;describe_entity=descriptor;node_position=point;
-    set_local_position=root;set_velocity=velocity;original_move_object=native_move;fire_projectile=NULL;
+    set_local_position=root;set_velocity=velocity;original_move_object=native_move;path_reset();
     familiar_defeated=false;familiar_return_until=0;familiar_entity=0;finale_lock=0;
     hover_motion_index=hover_position_written=0;remote_flight_active=remote_flight_received=false;
     next_flight_share=flight_sequence=0;share_error=0;extended_party=extended_roster_valid=false;
@@ -151,7 +153,7 @@ static void identities(void)
 }
 static void movement(void)
 {
-    reset();frame();CHECK(actual[0][0]>0 && boss.motion_state==MOVE_APPROACH && motion_navigation.status==NAV_PENDING);
+    reset();frame();CHECK(actual[0][0]>0 && boss.motion_state==MOVE_APPROACH && motion_navigation.status==NAV_CLEAR);
     for (unsigned i=0;i<60;++i) frame();CHECK(actual[0][0]>10);CHECK(hypotf(submitted[0],submitted[1])<=4.001f);
     reset();wall=true;for (unsigned i=0;i<30;++i) frame();CHECK_CLOSE(actual[0][0],0);CHECK(fabsf(actual[0][1])>.1f);
     reset();memcpy(boss.hover_target,(float[3]){24,0,0},12);frame();CHECK(boss.motion_state==MOVE_ORBIT && fabsf(submitted[1])>.1f);
@@ -164,7 +166,7 @@ static void movement(void)
     CHECK(!familiar_entity && !familiar_defeated);frame();CHECK_CLOSE(actual[0][2],50);
     familiar_defeated=true;familiar_return_until=fixture_time+12000;boss.casting=false;boss.preparing_bolt=true;
     for (unsigned i=0;i<60;++i) frame();CHECK_CLOSE(actual[0][2],5);CHECK_CLOSE(actual[0][0],0);
-    puts("PASS: approach/orbit/sidestep/return, unknown probes allow native velocity, native wall XY preserved, speed cap, casting rise and confirmed-death descent");
+    puts("PASS: approach/orbit/sidestep/return, verified paths, native wall XY preserved, speed cap, casting rise and confirmed-death descent");
 }
 static void commit_guards(void)
 {
@@ -231,4 +233,5 @@ static void motion_input(void)
     CHECK(boss_motion_begin(&motion,0,.1f).drive==XY_BUFFER);CHECK(VirtualFree(ro,0,MEM_RELEASE));
     puts("PASS: preserves base/impulse/Z and other rows, mode/layout/flags/knockback/age/lock/authority/epoch/readonly guards");
 }
-int main(void) {identities();movement();motion_input();commit_guards();targeting_and_sync();return 0;}
+#include "boss_walls.h"
+int main(void) {identities();movement();motion_input();commit_guards();targeting_and_sync();test_boss_walls();return 0;}

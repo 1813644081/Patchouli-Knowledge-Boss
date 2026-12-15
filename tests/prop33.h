@@ -323,6 +323,7 @@ static void test_prop33_remote(unsigned kind)
 static HfRef prop33_infantry_model(uint32_t unit)
 {assert(unit==123);return seaf_infantry_unit;}
 #endif
+#include "tower_gravity.h"
 static void test_prop33(void)
 {
     const HfApi *saved=api;HfMod *old=owner;HfApi mock=*api;api=&mock;
@@ -347,6 +348,7 @@ static void test_prop33(void)
     last_spell=(LastSpell){0};remote_finale_stage=0;
     memset(native_props,0,sizeof native_props);memset(construct_network,0,sizeof construct_network);
     memset(prop_wire,0,sizeof prop_wire);
+    test_tower_gravity();
     test_prop33_host(PROP_TOWER);test_prop33_host(PROP_BOOK);test_prop33_remote(PROP_TOWER);test_prop33_remote(PROP_BOOK);
 #if !PATCHOULI_PLAYER
     const HfRef unrelated=0xFFAA;

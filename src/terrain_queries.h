@@ -29,7 +29,7 @@ static bool prepare_terrain_query(void)
     terrain_probe_ready=prepare_collision_probe(terrain_probe_bolt,terrain_probe_damage,terrain_probe_blast);
     return terrain_probe_ready;
 }
-static bool terrain_query_start(unsigned key,const float start[3],const float ray[3],ULONGLONG now)
+static bool terrain_query_start(unsigned key,const float start[3],const float ray[3],ULONGLONG now,uint32_t source)
 {
     if (!host_simulates_boss() || !fire_projectile || !encounter_point_valid(start) || !prepare_terrain_query()) return false;
     HfProjectileSystem *system=hf_global_ProjectileSystem(owner);uint8_t running=0;
@@ -40,7 +40,7 @@ static bool terrain_query_start(unsigned key,const float start[3],const float ra
         if (query->state) continue;
         *query=(TerrainQuery){.state=1,.generation=terrain_query_generation,.key=key,.started=now};
         memcpy(query->start,start,12);memcpy(query->ray,ray,12);
-        fire_projectile(system,terrain_probe_bolt,start,ray,boss.entity,0,0);return true;
+        fire_projectile(system,terrain_probe_bolt,start,ray,source,0,0);return true;
     }
     return false;
 }

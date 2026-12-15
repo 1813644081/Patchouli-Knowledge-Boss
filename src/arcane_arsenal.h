@@ -9,6 +9,12 @@ enum { TOWER_COUNT = 3, TOWER_HEALTH = 3000 };
 static const float tower_visual_scale = 4.5f;
 
 static const uint32_t tower_respawn_ms = 25000;
+typedef struct {
+    uint32_t epoch,generation;
+    ULONGLONG integrated_at,check_at;
+    float speed;
+    unsigned query;
+} TowerDrop;
 static struct {
     float origin[3];
     uint32_t visual;
@@ -18,6 +24,7 @@ static struct {
     ULONGLONG last_hit, native_hit_at;
     unsigned placement_attempt;
     float base[3],muzzle[3];
+    TowerDrop drop;
 } arcane_towers[TOWER_COUNT];
 static uint32_t drones[6];
 static float drone_positions[6][3];
@@ -277,10 +284,7 @@ static void tick_arsenal(ULONGLONG now)
                         if (fabsf(floor[2]-tower_site[2])>20) {
                             ++arcane_towers[i].placement_attempt;arcane_towers[i].respawn_at=now+1000;continue;
                         }
-                        memcpy(arcane_towers[i].base,floor,sizeof floor);
-                        memcpy(arcane_towers[i].origin,floor,sizeof floor);
-                        arcane_towers[i].origin[2]+=TOWER_CENTER_ABOVE_FLOOR;
-                        spawn_native_prop(i,PROP_TOWER,arcane_towers[i].origin,now);
+                        spawn_falling_tower(i,floor,now);
                         arcane_towers[i].respawn_at=now+1500u;
                         if (native_props[i].entity) {
                             arcane_towers[i].health=TOWER_HEALTH;arcane_towers[i].hit_logged=false;
@@ -291,7 +295,7 @@ static void tick_arsenal(ULONGLONG now)
                         const float angle=FULL_TURN*i/TOWER_COUNT+.31f*(float)(attempt%5);
                         const float query[3]={tower_site[0]+12*cosf(angle),tower_site[1]+12*sinf(angle),tower_site[2]+60};
                         const float down[3]={0,0,-1};
-                        terrain_query_start(0x1000u+i,query,down,now);
+                        terrain_query_start(0x1000u+i,query,down,now,boss.entity);
                     }
                 }
             }

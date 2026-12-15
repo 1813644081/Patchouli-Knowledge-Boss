@@ -93,7 +93,7 @@ int main(int argc,char **argv)
  package_state=HF_PACKAGE_RESIDENT;poll_runtime_startup(4000);CHECK(runtime_projectiles_ready && encounter_can_begin());
  CHECK(projectiles[14].velocity==flight_query_speed && projectiles[14].lifetime==1.05f);
  CHECK(!damages[514].standard_damage && !damages[514].durable_damage && !damages[514].stagger);
- CHECK(projectiles[terrain_probe_bolt].velocity==1500 && projectiles[motion_probe_bolt].velocity==1500);
+ CHECK(projectiles[terrain_probe_bolt].velocity==1500 && projectiles[motion_probe_bolt].velocity==motion_query_speed);
  saved=writes;poll_runtime_startup(4600);CHECK(writes==saved && hook_calls==installed);
  projectiles_ready(owner,HF_EVENT_PROJECTILES_READY,NULL);CHECK(!runtime_projectiles_ready && !encounter_can_begin());poll_runtime_startup(5200);CHECK(encounter_can_begin());
  CHECK(!aborts && !unhooks && weather_calls==1);

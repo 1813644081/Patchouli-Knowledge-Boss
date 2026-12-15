@@ -38,6 +38,7 @@ static bool prop_same(const NativeProp *p,uint32_t entity,uint32_t generation)
     return (uint32_t)p->entity==entity && p->generation==generation && !p->retiring &&
         (!p->epoch || p->epoch==combat_epoch);
 }
+#include "tower_gravity.h"
 static void detach_prop_graphic(unsigned slot)
 {
     NativeProp *p=&native_props[slot];
@@ -55,6 +56,7 @@ static void retire_native_prop(unsigned slot,bool despawn)
     if (prop_requests[slot].busy) prop_requests[slot].cancelled=true;
     if (p->retiring) return;
     p->retiring=true;
+    if (slot<TOWER_COUNT) reset_tower_drop(slot);
     NativeIdentity id={0};
     const bool same=despawn && !p->remote && p->kind<=PROP_BOOK &&
         native_identity((uint32_t)p->entity,native_prop_resources[p->kind],p->network,p->unit,p->world,&id) &&
@@ -312,6 +314,10 @@ static void tick_native_props(ULONGLONG now)
             prop_missing(i,now,p->initialized ? "health" : "actor");
         } else if (p->remote && !ready && p->state==PROP_LOST) p->state=PROP_PENDING;
         if (!prop_same(p,entity,generation)) continue;
+        if (ready && i<TOWER_COUNT && !p->remote) {
+            tick_tower_drop(i,now);
+            if (!prop_same(p,entity,generation)) continue;
+        }
         native_prop_pose(id.unit,id.world,p->object);
         if (!prop_same(p,entity,generation)) continue;
         /* Do not expose a tower, including on a client, until its local

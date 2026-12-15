@@ -1,4 +1,4 @@
-/* Boss-only movement. Native MoveObject owns XY collision resolution. The
+/* Boss-only movement. MoveObject resolves pre-checked XY steps. The
  * spawn event carries the request's network id; compare motion to the current
  * entity descriptor, retaining any known network identity from the spawn. */
 typedef struct {
@@ -10,10 +10,10 @@ typedef struct {
 } BossMotionBinding;
 
 typedef struct {
-    volatile LONG sequence,epoch,entity,unit,network,index,point[3],xy[2],drive;
+    volatile LONG sequence,epoch,entity,unit,network,index,origin[3],point[3],xy[2],drive;
     volatile LONG64 tick;
 } BossMotionMailbox;
-typedef struct {uint32_t epoch,entity,unit,network,index;float point[3],xy[2];LONG drive;ULONGLONG tick;} BossMotionSample;
+typedef struct {uint32_t epoch,entity,unit,network,index;float origin[3],point[3],xy[2];LONG drive;ULONGLONG tick;} BossMotionSample;
 static BossMotionMailbox boss_motion_intent,boss_motion_result;
 #if !PATCHOULI_PLAYER
 static ULONGLONG boss_motion_log_after;
@@ -53,6 +53,8 @@ static void boss_motion_publish(BossMotionMailbox *box,const BossMotionBinding *
     InterlockedExchange(&box->unit,(LONG)b->identity.unit);
     InterlockedExchange(&box->network,(LONG)b->identity.network);
     InterlockedExchange(&box->index,(LONG)b->index);
+    if (box==&boss_motion_intent)
+        for (unsigned a=0;a<3;++a) {LONG bits;memcpy(&bits,b->source+a,4);InterlockedExchange(&box->origin[a],bits);}
     for (unsigned a=0;a<3;++a) {LONG bits;memcpy(&bits,point+a,4);InterlockedExchange(&box->point[a],bits);}
     for (unsigned a=0;a<2;++a) {LONG bits;memcpy(&bits,xy+a,4);InterlockedExchange(&box->xy[a],bits);}
     InterlockedExchange(&box->drive,drive);
@@ -68,6 +70,8 @@ static bool boss_motion_sample(BossMotionMailbox *box,BossMotionSample *sample)
     sample->unit=(uint32_t)InterlockedCompareExchange(&box->unit,0,0);
     sample->network=(uint32_t)InterlockedCompareExchange(&box->network,0,0);
     sample->index=(uint32_t)InterlockedCompareExchange(&box->index,0,0);
+    if (box==&boss_motion_intent)
+        for (unsigned a=0;a<3;++a) {LONG bits=InterlockedCompareExchange(&box->origin[a],0,0);memcpy(sample->origin+a,&bits,4);}
     for (unsigned a=0;a<3;++a) {LONG bits=InterlockedCompareExchange(&box->point[a],0,0);memcpy(sample->point+a,&bits,4);}
     for (unsigned a=0;a<2;++a) {LONG bits=InterlockedCompareExchange(&box->xy[a],0,0);memcpy(sample->xy+a,&bits,4);}
     sample->drive=InterlockedCompareExchange(&box->drive,0,0);
@@ -152,7 +156,7 @@ static bool boss_motion_writable(void *address,size_t size)
         (uintptr_t)address+size>=(uintptr_t)address &&
         (uintptr_t)address+size<=(uintptr_t)page.BaseAddress+page.RegionSize;
 }
-typedef struct {bool active;BossMotionBinding binding;BossMotionSample intent;float dt;LONG drive;} BossMotionTick;
+typedef struct {bool active,at_origin;BossMotionBinding binding;BossMotionSample intent;float dt;LONG drive;} BossMotionTick;
 static LONG boss_motion_submit_xy(const BossMotionTick *t)
 {
     const BossMotionBinding *b=&t->binding;
@@ -191,7 +195,15 @@ static BossMotionTick boss_motion_begin(const void *manager,uint32_t index,float
         !boss_motion_binding(manager,index,&t.binding) ||
         !boss_motion_sample(&boss_motion_intent,&t.intent) || !boss_motion_sample_matches(&t.intent,&t.binding) ||
         !(t.intent.point[1]>0 && t.intent.point[1]<=8)) return t;
-    t.active=true;t.dt=dt;t.drive=boss_motion_submit_xy(&t);return t;
+    /* A second native update can run before the next steering tick. Never
+     * replay a checked step from another position, including on a climb. */
+    const ULONGLONG now=GetTickCount64();
+    t.active=true;t.dt=dt;
+    t.at_origin=now>=t.intent.tick && now-t.intent.tick<=150 &&
+        horizontal_range(t.binding.source,t.intent.origin)<.025f &&
+        fabsf(t.binding.source[2]-t.intent.origin[2])<.025f;
+    t.drive=t.at_origin ? boss_motion_submit_xy(&t) : XY_EXPIRED;
+    return t;
 }
 static void boss_motion_commit(const BossMotionTick *t,const HfMotionManager *manager,uint32_t index)
 {
@@ -202,7 +214,17 @@ static void boss_motion_commit(const BossMotionTick *t,const HfMotionManager *ma
     /* Native XY is never replaced by an integrated goal or a teleport. Z is
      * the bounded hover/phase controller, independent of horizontal casting. */
     const float limit=t->intent.point[1]*fminf(t->dt,.1f);
-    resolved[2]=t->binding.source[2]+clampf(t->intent.point[0]-t->binding.source[2],-limit,limit);
+    float delta=t->at_origin ? t->intent.point[0]-t->intent.origin[2] : 0;
+    const float x=t->intent.xy[0],y=t->intent.xy[1],length2=x*x+y*y;
+    if (delta && length2>.000001f) {
+        /* A diagonal sweep does not authorize a vertical shortcut. If the
+         * native controller shortens, rejects or redirects XY, shorten Z too. */
+        const float dx=resolved[0]-t->binding.source[0],dy=resolved[1]-t->binding.source[1];
+        const float lateral=dx*y-dy*x;
+        if (t->drive!=XY_SENT || lateral*lateral>.01f*length2 || !(t->intent.point[2]>0)) delta=0;
+        else delta*=clampf((dx*x+dy*y)/(length2*t->intent.point[2]),0,1);
+    }
+    resolved[2]=t->binding.source[2]+clampf(delta,-limit,limit);
     uint8_t *result=(uint8_t *)current.positions+index*0xA4u;
     uint8_t *source=(uint8_t *)current.sources+index*0x2Cu;
     if (!boss_motion_writable(result+8,4) || !boss_motion_writable(source+8,4)) return;
@@ -221,6 +243,7 @@ static void steer_boss(const float position[3],float dt)
     const float floor=boss.has_target ? boss.hover_target[2] : boss.hover_anchor[2]-2.8f;
     const float excursion=boss.move_sequence%2u ? 7.0f : 5.0f;
     const float target=boss.has_target ? floor+(meteor_interlude() ? 50.0f : excursion) : floor+2.8f;
+    const float previous_target_z=boss.flight_target_z;
     boss.flight_target_z=target;
     memcpy(boss.flight_position,position,12);
     if (locked || recovering || !boss.has_target || horizontal_range(position,boss.hover_target)<18 ||
@@ -260,28 +283,42 @@ static void steer_boss(const float position[3],float dt)
     }
     const float speed=hypotf(desired[0],desired[1]);
     if (speed>4) for (unsigned a=0;a<2;++a) desired[a]*=4/speed;
-    if (locked || recovering) {desired[0]=desired[1]=0;clear_motion_navigation();}
-    else motion_navigate(position,desired,dt,now);
+    const float vertical_speed=meteor_interlude() || now<familiar_return_until ? 8.0f : 1.2f;
+    const float seconds=fminf(dt,.1f);
+    const bool can_steer=boss_xy_supported();
+    if (locked || recovering || !can_steer || speed<.05f) desired[0]=desired[1]=0;
+    const float dz=target-binding.source[2];
+    /* Tiny alternating foot-height noise must not restart every sweep.
+     * A stable target still finishes its full climb or descent. */
+    desired[2]=(fabsf(dz)<.01f && target!=previous_target_z) ? 0 :
+        clampf(dz/seconds,-vertical_speed,vertical_speed);
+    /* Probe from the exact position consumed by MoveObject. Keep checking
+     * headroom and the floor while a cast locks only horizontal motion. */
+    motion_navigate(binding.source,desired,dt,now);
     BossMotionBinding after;
     if (!boss_motion_binding(manager,index,&after) || !boss_motion_same(&binding,&after)) {
         InterlockedExchange(&hover_motion_index,0);return;
     }
-    const float vertical_speed=meteor_interlude() || now<familiar_return_until ? 8.0f : 1.2f;
-    boss.hover_z=position[2]+clampf(target-position[2],-vertical_speed*fminf(dt,.1f),vertical_speed*fminf(dt,.1f));
+    if (horizontal_range(binding.source,after.source)>.025f || fabsf(binding.source[2]-after.source[2])>.025f)
+        memset(desired,0,sizeof desired);
+    /* Blend speed along a cleared heading only. Adding the old vector after
+     * a stop or a turn used to carry the body into the blocked direction. */
+    const float moving=hypotf(desired[0],desired[1]);
+    if (moving>.001f) {
+        const float projection=(desired[0]*after.velocity[0]+desired[1]*after.velocity[1])/(moving*moving);
+        const float gain=.7f+.3f*clampf(projection,0,1);
+        for (unsigned a=0;a<3;++a) desired[a]*=gain;
+    }
+    boss.hover_z=after.source[2]+desired[2]*seconds;
+    desired[2]=0; /* only the validated altitude step above owns Z */
     LONG altitude;memcpy(&altitude,&boss.hover_z,4);InterlockedExchange(&hover_altitude,altitude);
     const float glide=clampf((hypotf(desired[0],desired[1])-.3f)/2.4f,0,1),step=3.8f*fminf(dt,.1f);
     boss.glide+=clampf(glide-boss.glide,-step,step);
     InterlockedExchange(&visual_moving,(LONG)lroundf(1000*boss.glide));
     bool knockback=false;
     for (unsigned a=0;a<3;++a) knockback|=fabsf(after.velocity[a])>25;
-    if (!knockback) {
-        for (unsigned a=0;a<3;++a) desired[a]=desired[a]*.7f+after.velocity[a]*.3f;
-        if (locked || recovering) desired[0]=desired[1]=0;
-        const float smoothed=hypotf(desired[0],desired[1]);
-        if (smoothed>4) for (unsigned a=0;a<2;++a) desired[a]*=4/smoothed;
-    }
-    const float intent[3]={boss.hover_z,vertical_speed,0};
-    const LONG drive=knockback || locked || recovering ? XY_PAUSED : !boss_xy_supported() ? XY_LAYOUT : XY_READY;
+    const float intent[3]={boss.hover_z,vertical_speed,seconds};
+    const LONG drive=knockback || locked || recovering ? XY_PAUSED : !can_steer ? XY_LAYOUT : XY_READY;
     boss_motion_publish(&boss_motion_intent,&after,intent,desired,drive);
     InterlockedExchange(&hover_motion_index,(LONG)index+1);
     if (!knockback) set_velocity(NULL,boss.entity,desired);
@@ -289,7 +326,7 @@ static void steer_boss(const float position[3],float dt)
     float committed[3];
     const char *reason=!boss_motion_committed(after.identity.unit,committed) ? "POSITION_UNCOMMITTED" :
         locked ? "HORIZONTAL_LOCK" : recovering ? "RECOVER" : !boss.has_target ? "NO_TARGET_RETURN" :
-        motion_navigation.status==NAV_PENDING ? "NAV_PENDING_NATIVE_MOVE" : "NATIVE_MOVE";
+        motion_navigation.status==NAV_PENDING ? "NAV_WAITING_FOR_PATH" : "NATIVE_MOVE";
     boss_motion_diagnostic(reason,position,target,now);
 #endif
 }
