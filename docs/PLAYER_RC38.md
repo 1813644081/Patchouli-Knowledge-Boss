@@ -1,8 +1,36 @@
-# rc.38 玩家版
+# 帕秋莉独立 Boss 玩家版
 
-[下载 Model.9](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/v0.8.11-rc.38/Patchouli-Knowledge-Boss-0.8.11-rc.38-Model.9-Player.zip) · [rc.38 全部附件](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/tag/v0.8.11-rc.38) · [安装与任务入口](../player/README.zh-CN.md)
+[下载 1.0.3 玩家版](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/v0.8.11-rc.38/Patchouli-Knowledge-Boss-1.0.3-Player.zip) · [回退到 1.0.2](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/v0.8.11-rc.38/Patchouli-Knowledge-Boss-0.8.11-rc.38-Model.9-Player.zip) · [rc.38 全部附件](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/tag/v0.8.11-rc.38) · [安装与任务入口](../player/README.zh-CN.md)
 
-## Model.9 炮台落地与帕秋莉避墙
+GitHub 使用递增的发布版本号。安装后，HellForge 仍会显示对应的内部版本。
+
+| GitHub 发布版 | HellForge 内部版本 |
+|---|---|
+| 1.0.3 | Model.10 |
+| 1.0.2 | Model.9 |
+| 1.0.1 | Model.8 |
+| 1.0.0 | Model.7 |
+
+## 1.0.3 战斗界面
+
+HellForge 内部版本为 0.8.11-rc.38.player.1.model.10，适用于 HellForge 0.5.0-beta、SDK 20 和游戏 Build 25480438。退出游戏后停用旧版，导入 Patchouli-Knowledge-Boss-1.0.3-Player.zip。各版本使用同一个模组 ID，联机请全队使用相同版本。
+
+- 移除了帕秋莉和小恶魔的自定义血条及附带的姓名、血量数字、护盾条、护盾数值和阶段标签。
+- 移除了接近帕秋莉时的「异常能量反应」横幅。离开后再次接近也不会弹出。
+- 保留场景中的护盾球、第三阶段「击败小恶魔以解除帕秋莉的无敌」指引、决死致盲和原生任务提示。角色的生命、受击、护盾、阶段和攻击规则沿用 Model.9。
+
+### 复测重点
+
+1. 在巨石附近接近帕秋莉，拉开距离再靠近。确认顶部没有警告横幅，交战和切换阶段时没有血条或数字。
+2. 小恶魔出现、半血和消散时，确认没有右侧血条。检查击杀指引能随阶段结束关闭，帕秋莉能解除无敌。
+3. 进入决死，检查致盲能按原有条件触发、恢复，主目标、撤离提示和任务图标正常。回舰后再开一局，检查是否有残留界面。
+4. 联机时同时观察主机和客机，确认双方都看不到血条与横幅，护盾球和第三阶段指引仍然同步。
+
+玩家版、普通版和诊断版已编译，13 组玩家版和 5 组开发版离线回归通过。模拟了 20 次失去并重新锁定目标、小恶魔阶段中途加入、网络身份和任务代次更新。仓库源码独立编译出的 DLL 与安装包一致。HellForge 在空目录还原了 7 个资源文件，22 项文件哈希匹配，249 项游戏资源与 Model.9 一致。单人画面与联机效果待实测。
+
+安装包 SHA-256 为 aa683d1ceeff8c74de6d797a8cd79c78f84910a8c006b70de3e8a445cf5e0d8e。
+
+## Model.9 历史记录 · 炮台落地与帕秋莉避墙
 
 版本为 0.8.11-rc.38.player.1.model.9，适用于 HellForge 0.5.0-beta、SDK 20 和游戏 Build 25480438。请退出游戏，停用旧版，再导入 Model.9 的玩家版 ZIP。联机时全队使用同一版本。可在同一发布页下载 Model.8 回退。
 

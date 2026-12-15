@@ -1,10 +1,10 @@
 # Patchouli Knowledge Boss
 
-《绝地潜兵 2》帕秋莉·诺蕾姬独立 Boss 模组的运行源码与素材工程。当前主分支对应 **0.8.11-rc.38 新模型玩家版 Model.9**，适用于 Windows x64、HellForge 0.5.0-beta、SDK 20、游戏 Build 25480438，使用 C23。
+《绝地潜兵 2》帕秋莉·诺蕾姬独立 Boss 模组的运行源码与素材工程。当前主分支对应 **玩家版 1.0.3**，HellForge 内部版本为 Model.10，适用于 Windows x64、HellForge 0.5.0-beta、SDK 20、游戏 Build 25480438，使用 C23。
 
-[下载 Model.9 玩家版](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/v0.8.11-rc.38/Patchouli-Knowledge-Boss-0.8.11-rc.38-Model.9-Player.zip) · [所有 rc.38 安装包](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/tag/v0.8.11-rc.38) · [玩家安装说明](player/README.zh-CN.md) · [变更与测试](docs/PLAYER_RC38.md)
+[下载 1.0.3 玩家版](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/v0.8.11-rc.38/Patchouli-Knowledge-Boss-1.0.3-Player.zip) · [所有安装包](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/tag/v0.8.11-rc.38) · [玩家安装说明](player/README.zh-CN.md) · [变更与测试](docs/PLAYER_RC38.md)
 
-**Model.9 待实测**　金色水晶炮台按各自的地面高度下落，支撑消失后会重新找落点。帕秋莉在追人、绕行、回场和升降时会检查墙面与上下空间。13 组玩家版和 4 组开发版离线回归已通过，独立还原的 249 项游戏资源与 Model.8 一致。单人和联机表现仍需在游戏内确认。
+**1.0.3 战斗界面**　移除了帕秋莉、小恶魔的血条和靠近时的「异常能量反应」横幅。生命值、护盾和阶段规则照旧。第三阶段的击杀指引、决死致盲与任务目标仍会显示。三个配置编译通过，13 组玩家版和 5 组开发版离线回归通过。游戏内和联机表现待实测。
 
 新模型版调整了帕秋莉的角色骨架、受击体、悬浮姿势和退场效果。决死轰炸间隔为 1.05 秒。星图与部署地图继续使用自定义宝石。单人历史记录和旧版界面改动见下方文档。
 

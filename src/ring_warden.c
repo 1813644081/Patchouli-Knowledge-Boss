@@ -607,7 +607,7 @@ static bool native_assassination_active(void);
 #endif
 static bool living_avatar(uint32_t avatar);
 static bool configure_private_shield(HfShield *shield,float capacity,uint32_t carrier_node);
-static void reset_boss_hud(void);
+static void reset_encounter_cues(void);
 #ifdef PATCHOULI_MISSION_TEST
 static void reset_assassination(void);
 static void assassination_confirm_death(uint32_t victim);
@@ -901,7 +901,7 @@ static void clear_boss(void)
     reset_combat_session();
     InterlockedExchange(&pending_boss_death,0);
     clear_familiar(host_mission());
-    reset_boss_hud();
+    reset_encounter_cues();
     release_boss_pose();
     if (boss.entity != INVALID_ENTITY) PW_LOG(api, owner, "Boss encounter ended, entity %08x", boss.entity);
     if (last_spell.start && api->share_set) encounter_share_set(owner, finale_share_key, NULL, 0);
@@ -1096,8 +1096,7 @@ static void budget_despawn(void *budget, uint32_t entry)
     original_budget_despawn(budget, entry);
 }
 
-static bool read_boss_health(int32_t *health,int32_t *maximum,uint32_t *life);
-#include "boss_hud.h"
+#include "encounter_cues.h"
 
 static uint32_t entity_unit(uint32_t entity)
 {
@@ -1422,7 +1421,7 @@ static void player_arrived(HfMod *mod,const HfPlayerEvent *event,void *user)
     (void)mod;(void)user;
     if (event->local) {
         track_local_player(event->entity);
-        reset_boss_hud();
+        reset_encounter_cues();
     }
 #ifdef PATCHOULI_MISSION_TEST
     assassination_landed(event->entity);
@@ -4569,7 +4568,7 @@ static void tick(HfMod *mod, float dt, void *user)
             clear_finale_visuals();remote_finale_stage=remote_finale_tick=0;
         }
         if (familiar_echo_unit) familiar_remove_echo();
-        clear_finale_blind_visual();return;
+        clear_finale_blind_visual();reset_encounter_cues();return;
     }
     tick_finale_blind(now);
     sync_constructs(now);
@@ -4579,7 +4578,7 @@ static void tick(HfMod *mod, float dt, void *user)
         familiar_defeat(now);
     familiar_exit_tick(now);
     tick_familiar_flight(now);
-    tick_boss_hud(now);
+    tick_encounter_cues(now);
     tick_meteor_warnings(now);
 #ifdef PATCHOULI_MISSION_TEST
     tick_assassination(now);
@@ -4680,7 +4679,7 @@ static void tick(HfMod *mod, float dt, void *user)
         float center[3];
         if (entity_position(boss.entity,center)) {
             center[2] += 1.98f;
-            show_phase_shield_globe(boss_world(),center,remote_finale_stage ? 0 : hud_snapshot.shield,now);
+            show_phase_shield_globe(boss_world(),center,!remote_finale_stage && remote_globe_visible,now);
         }
         sync_arsenal(now);
         tick_arsenal(now);
@@ -4847,7 +4846,7 @@ static bool finish_runtime_bindings(HfMod *mod)
     REQUIRED_CAP(unit_physics_handles);
     REQUIRED_CAP(zone_of_node);
     REQUIRED_CAP(unit_resource_name);
-    REQUIRED_CAP(boss_hud_screen);
+    REQUIRED_CAP(cue_screen); /* The finale flash is a combat effect. */
     REQUIRED_CAP(can_get_resource);
     REQUIRED_CAP(spawn_world_unit);
     REQUIRED_CAP((destroy_world_unit || queue_world_unit_destroy));
@@ -5114,7 +5113,7 @@ HF_MOD_EXPORT int hellforge_mod_init(const HfApi *hf, HfMod *mod)
      * any deferred named hooks if a later setup step fails. */
     if (hf_on_game_loaded(mod,ready,NULL)) goto init_failed;
     load_local_animation();
-    register_boss_hud();
+    register_encounter_cues();
 #ifdef PATCHOULI_MISSION_TEST
     register_assassination_hud();
 #endif
@@ -5238,11 +5237,7 @@ HF_MOD_EXPORT int hellforge_mod_unload(const HfApi *hf, HfMod *mod, uint32_t rea
     reset_encounter_sky();
     (void)hf;
     (void)mod;
-    reset_boss_hud();
-    if (boss_warning_screen && hf->ui_close) {
-        hf->ui_close(mod,boss_warning_screen);
-        boss_warning_screen=0;
-    }
+    reset_encounter_cues();
     music_stream_shutdown();
     clear_finale_blind();
     mciSendStringW(L"close patchouli_sfx", NULL, 0, NULL);

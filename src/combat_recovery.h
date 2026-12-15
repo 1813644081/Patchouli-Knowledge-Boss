@@ -70,7 +70,7 @@ static bool combat_check_authority(const HfSession *session)
     }
     if (previous==HF_SESSION_SOLO && session->role==HF_SESSION_HOST) {
         epoch_published=false;boss.shared_music_phase=UINT32_MAX;
-        next_flight_share=familiar_next_share=next_arsenal_share=meteor_next_share=next_hud_update=0;
+        next_flight_share=familiar_next_share=next_arsenal_share=meteor_next_share=next_cue_sync=0;
         if (last_finale_shared_stage) share_finale(last_finale_shared_stage);
         republish_finale_blind();
         if (familiar_defeated) familiar_publish_end();

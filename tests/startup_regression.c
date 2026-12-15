@@ -67,7 +67,7 @@ int main(int argc,char **argv)
  poll_runtime_startup(100);CHECK(!aborts && !unhooks && !runtime_core_ready && !hook_calls);
  named_originals();CHECK(runtime_named_hooks_ready(600));
  mock.function=mapped_function;mock.module_base=mapped_module;mock.code_matches=matches;mock.hook=hook_test;mock.hook_function=named_hook_test;mock.component_record=component_none;
- boss_hud_screen=1;
+ cue_screen=1;
  poll_runtime_startup(600);CHECK(!runtime_core_ready && card_requests==1 && spawn_requests==1 && hook_calls);
  const unsigned installed=hook_calls;
  poll_runtime_startup(1100);CHECK(!runtime_core_ready && card_requests==1 && spawn_requests==1 && hook_calls==installed);

@@ -1,9 +1,9 @@
 {
   "format": 1,
   "id": "codex.illuminate-ring-warden",
-  "name": "帕秋莉·诺蕾姬 / Patchouli Knowledge（新模型玩家版 Model.9）",
-  "version": "0.8.11-rc.38.player.1.model.9",
-  "description": "金色炮台受重力下落，帕秋莉移动时会检查墙体、屋檐和上下空间。光能族难度 10「斩首邪能术士首领」。请只启用一个帕秋莉版本。",
+  "name": "帕秋莉·诺蕾姬 / Patchouli Knowledge（新模型玩家版 Model.10）",
+  "version": "0.8.11-rc.38.player.1.model.10",
+  "description": "移除帕秋莉和小恶魔的自定义血条、护盾读数及接近横幅。光能族难度 10「斩首邪能术士首领」。请只启用一个帕秋莉版本。",
   "gameplay": true,
   "code": {
     "dll": "ring_warden.dll",

@@ -1,7 +1,7 @@
 #pragma once
 
 /* The distributable build omits diagnostics at compile time. Keep the
- * native hunt, content checks, collision queries and normal HUD active. */
+ * native hunt, content checks, collision queries and combat effects active. */
 #ifndef PATCHOULI_PLAYER
 #define PATCHOULI_PLAYER 0
 #endif

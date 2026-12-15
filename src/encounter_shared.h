@@ -1,4 +1,4 @@
-/* The epoch row is the only unscoped row. All combat/HUD/attack rows use
+/* The epoch row is the only unscoped row. All combat, cue and attack rows use
  * the agreed encounter namespace, so old rows cannot drive a new battle. */
 static uint64_t encounter_written_keys[HF_SHARE_ROWS];
 static unsigned encounter_written_count;

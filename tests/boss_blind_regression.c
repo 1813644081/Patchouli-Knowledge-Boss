@@ -35,6 +35,7 @@ static uintptr_t global(HfMod *m,const char *name)
 static const float *node_pos(uint32_t handle,int32_t node) {(void)handle;(void)node;static float p[3]={2,3,4};return p;}
 static void make_descriptor(unsigned i,uint32_t id,uint32_t net,HfRef resource,void *world)
 {uint32_t handle=1000+id;if(i==5)shield_unit_present=true;memcpy(descriptors[i],&resource,8);memcpy(descriptors[i]+8,&id,4);memcpy(descriptors[i]+12,&handle,4);memcpy(descriptors[i]+16,&net,4);memcpy(objects[i]+0x18,&world,8);}
+#include "encounter_cues.h"
 int main(void)
 {
  HfApi mock={.size=sizeof(HfApi),.log=log_nothing,.read=memread,.write=memwrite,.global=global,.is_authority=authority,.entity_of_network=resolve};
@@ -53,6 +54,7 @@ int main(void)
  memcpy((uint8_t *)&wielders+0x30,&map,20);wielders.slots=wielder_rows;
  for(unsigned i=0;i<2;++i) {int32_t hp=100;uint32_t held=201+i;memcpy(health_rows[i]+0x14,&hp,4);memcpy(wielder_rows[i],&held,4);}
  describe_entity=describe;unit_from_handle=unit;node_position=node_pos;
+ test_encounter_cues(&mock);
  /* Independent two-second blindness: absolute clock, only selected living
   * avatars, replay cannot extend it; no native status table write is needed. */
  const ULONGLONG blind_now=GetTickCount64();
