@@ -67,6 +67,7 @@ static void table_fixture(void)
     for(unsigned i=0;i<162;++i){put(row(i),0x10000+i);row(i)[4]=1;put(row(i)+8,2);}
     put(row(62),assassination_entry_id);row(62)[4]=0;
     put(row(21)+8,4);row(21)[0x34]=1;put(row(21)+0x40,assassination_stamp_id);
+    memcpy(row(21)+0x378,&(HfRef){UINT64_C(0xbc331844adf0042a)},8);
     put(row(21)+0x50,1);put(row(21)+0x54,1);row(21)[0x350]=0xB6;
     put(row(145)+8,4);put(row(145)+12,1);put(row(145)+16,10);row(145)[0x350]=0xA7;
     for(unsigned i=0;i<5;++i){put(op(i)+8,i==3 ? 2 : 4);put(op(i)+12,1);put(op(i)+16,i==2 ? 8 : 10);
@@ -75,7 +76,8 @@ static void table_fixture(void)
     }
     assassination_template_row=21;assassination_entry_row=62;assassination_map_row=145;
     assassination_board_icon=UINT64_C(0x4f84e3fdd9337a38);
-    assassination_title=987;assassination_icon=UINT64_C(0x123456789);assassination_delta=0;assassination_delta_table=0;assassination_published_at=0;
+    assassination_map_icon=UINT64_C(0x74f27bede4c50e93);
+    assassination_title=987;assassination_icon=UINT64_C(0x65f247aa7579309b);assassination_delta=0;assassination_delta_table=0;assassination_published_at=0;
     assassination_row=UINT32_MAX;assassination_installed=false;assassination_records_ready=true;assassination_publication_fault=false;
     assassination_text_original=text;assassination_spawn_original=spawn;assassination_native_spawn_original=native_spawn;
     assassination_update_original=update;assassination_stage_original=stage;assassination_definition_address=0;
@@ -112,7 +114,11 @@ static void installation(void)
     table_fixture();put(row(21)+0x40,0xBAD);assert(!assassination_install_table() && !written);
     table_fixture();memcpy(rows,row(0),sizeof rows);for(unsigned i=0;i<5;++i)memcpy(lists[i],op(i)+0x38,256);
     assert(assassination_install_table() && assassination_row==62);
-    assert(!memcmp(row(62)+0x378,&assassination_board_icon,8));
+    assert(!memcmp(row(62)+0x378,&assassination_map_icon,8));
+    assert(!memcmp(row(21)+0x378,&(HfRef){UINT64_C(0xbc331844adf0042a)},8));
+    assert(memcmp(row(62)+0x378,row(21)+0x378,8));
+    assert(memcmp(row(62)+0x378,&assassination_board_icon,8));
+    assert(memcmp(row(62)+0x378,&assassination_icon,8));
     assert(get(row(62)+12)==10 && get(row(62)+16)==10 && get(row(62)+8)==4);
     assert(get(row(62)+0x40)==assassination_stamp_id && get(row(62)+0x50)==1 && get(row(62)+0x54)==1);
     for(unsigned i=0;i<162;++i)if(i!=62)assert(!memcmp(rows[i],row(i),0x380));
@@ -214,10 +220,12 @@ static uint8_t eligibility(void *ctx,uint32_t a,uint32_t b,uint32_t c,const uint
  * The production character, registry and hunt completion code are unchanged. */
 static uint32_t ui_game_state=HF_STATE_SHIP,shown_label;
 static unsigned ready_mask,ui_slots,ui_refresh,native_sprites,native_images,native_bases;
-static HfRef last_frame,slot_texture;
+static HfRef last_frame,slot_texture,last_native_resource,last_base;
+static unsigned ui_queries;
 static uint32_t fake_ui_state(HfMod *mod) {(void)mod;return ui_game_state;}
 static uint8_t ui_available(uint64_t kind,HfRef key)
 {
+    ++ui_queries;
     assert(key==assassination_icon || key==assassination_board_icon);
     assert(kind==UINT64_C(0xcd4238c6a0c69e32) || kind==MATERIAL_RESOURCE_TYPE);
     return !!(ready_mask & (kind==MATERIAL_RESOURCE_TYPE ? 2u : 1u));
@@ -227,10 +235,12 @@ static void fake_sprite(void *element,HfRef sprite,uint8_t zero)
     assert(element && !zero && sprite!=assassination_icon && sprite!=assassination_board_icon);
     ++native_sprites;last_frame=sprite;memcpy((uint8_t *)element+0x148,&sprite,8);
 }
+static bool valid_frame(HfRef key) {return !assassination_private_icon(key) || key==assassination_map_icon;}
 static void fake_image(void *element,HfRef resource)
-{assert(element && resource==0xBEEFu);++native_images;}
+{assert(element && valid_frame(resource));last_native_resource=resource;++native_images;}
 static void fake_base(void *element,HfRef base,HfRef resource,uint8_t zero)
-{assert(element && base==0x1234 && resource==0xBEEFu && !zero);++native_bases;}
+{assert(element && valid_frame(base) && valid_frame(resource) && !zero);
+ last_native_resource=resource;last_base=base;++native_bases;}
 static void fake_slot(void *element,uint32_t slot,HfRef key,uint8_t sprite,uint8_t zero)
 {
     assert(element && slot==0x3AA8B87Eu && !sprite && !zero && ready_mask==3);
@@ -248,20 +258,24 @@ static void fake_mission_card(void *element,uint64_t unused,const uint8_t *desc)
     (void)unused;const bool selected=desc[0x1A]==62;
     assert(assassination_card_scope==selected && assassination_other_card!=selected);
     assert(assassination_ui_text_id(ACTION_KEY)==(selected ? test_action_id() : ACTION_KEY));
+    assert(assassination_definition_enabled==selected);
+    HfRef exposed=0;memcpy(&exposed,(void *)(assassination_definition_address+0x40),8);
+    assert(exposed==(selected?assassination_map_icon:UINT64_C(0xc5643a851d1c1c85)));
     const unsigned before=ui_slots;
-    assassination_sprite(element,0xABCD,0);
+    assassination_sprite(element,exposed,0);
     assert(ui_slots==before+(unsigned)selected);
     if (selected) {
         uint8_t neighbour[0x30]={0};neighbour[0x1A]=21;
         mission_card(element,0,neighbour);
-        assert(assassination_card_scope && !assassination_other_card);
+        assert(assassination_card_scope && !assassination_other_card && assassination_definition_enabled);
+        assert(!memcmp((void *)(assassination_definition_address+0x40),&assassination_map_icon,8));
         assert(assassination_ui_text_id(ACTION_KEY)==test_action_id());
     }
 }
 static void check_rc38_ui(void)
 {
     uint8_t widget[0x170]={0};const float crop[4]={.1f,.2f,.7f,.6f},full[4]={0,0,1,1};
-    const HfRef stock=0xABCD,aux=0xCAFE;
+    const HfRef stock=UINT64_C(0xc5643a851d1c1c85),aux=UINT64_C(0x46821e7f917d8195);
     memcpy(assassination_definition_original+0x48,&aux,8);
     assassination_ui_text_original[0]=fake_label;assassination_ui_text_original[1]=fake_label;
     assert(assassination_ui_text_id(ACTION_KEY)==test_action_id());
@@ -282,15 +296,74 @@ static void check_rc38_ui(void)
     assert(assassination_board_icon && assassination_board_icon!=assassination_icon);
     assert(!custom_ui_image(stock) && !custom_ui_image(aux) && !custom_ui_image(0));
     memcpy(widget+0x114,crop,16);
-    /* A planet glyph can be requested before hovering or selecting anything. */
+    /* The original failure: rendering the holo marker after selecting the
+     * custom mission must never bind a bare texture as a sprite. */
+    memcpy(widget+0x134,crop,16);
+    const HfRef cached=UINT64_C(0xbf345def12349888);
+    memcpy(widget+0x150,&cached,8);
+    uint8_t definition[0xa0];memcpy(definition,assassination_definition_original,sizeof definition);
+    assassination_definition_address=(uintptr_t)definition;assassination_definition_enabled=false;
+    for(unsigned n=0;n<4;n++) {
+        assert(assassination_enable_definition(!(n%2)));
+        assert(!memcmp(definition,assassination_definition_original,0x34));
+        assert(!memcmp(definition+0x48,assassination_definition_original+0x48,sizeof definition-0x48));
+        assert(!memcmp(definition+0x40,(n%2)?&stock:&assassination_map_icon,8));
+        if(n%2)assert(!memcmp(definition,assassination_definition_original,sizeof definition));
+    }
+    puts("PASS Model.3 only active objective +0x40 uses the gem; disable restores stock bytes including alternate media");
+    const HfRef gem=assassination_map_icon,base_frame=UINT64_C(0x9448536c2d6ae780);
+    /* All three normal setters must take the same new atlas key. Neither
+     * card texture availability nor selection timing should corrupt a map. */
+    const unsigned stages[]={HF_STATE_SHIP,HF_STATE_PREPARE_MISSION,HF_STATE_PREPARE_SHIP};
+    for(unsigned j=0;j<3;j++)for(unsigned m=0;m<3;m++){
+        ui_game_state=stages[j];
+        assassination_selected=m==0?UINT32_MAX:m==1?21:62;
+        const HfRef expected=m==2 ? gem : stock;
+        for(ready_mask=0;ready_mask<=3;ready_mask++){
+            const unsigned old_s=native_sprites,old_i=native_images,old_b=native_bases,queries=ui_queries;
+            assassination_sprite(widget,stock,0);
+            assert(last_frame==expected);
+            assassination_image(widget,stock);
+            assert(last_native_resource==expected);
+            assassination_base_image(widget,base_frame,stock,0);
+            assert(last_base==base_frame && last_native_resource==expected);
+            assassination_image(widget,aux);
+            assert(last_native_resource==aux);
+            assassination_sprite(widget,assassination_board_icon,0);
+            assert(last_frame==expected);
+            assassination_image(widget,assassination_icon);
+            assert(last_native_resource==expected);
+            assassination_base_image(widget,assassination_board_icon,assassination_icon,0);
+            assert(last_base==expected && last_native_resource==expected);
+            assassination_sprite(widget,gem,0);assert(last_frame==gem);
+            assassination_image(widget,gem);assert(last_native_resource==gem);
+            assassination_base_image(widget,base_frame,gem,0);
+            assert(last_base==base_frame && last_native_resource==gem);
+            assassination_image(widget,UINT64_C(0xb00cde));
+            assert(last_native_resource==UINT64_C(0xb00cde));
+            assert(native_sprites==old_s+3 && native_images==old_i+5 && native_bases==old_b+3);
+            assert(!ui_slots && !ui_refresh && ui_queries==queries && !memcmp(widget+0x150,&cached,8));
+            assert(!memcmp(widget+0x134,crop,16) && !memcmp(widget+0x114,crop,16));
+        }
+    }
+    assassination_publication_fault=true;
+    assassination_sprite(widget,gem,0);assert(last_frame==stock);
+    assassination_publication_fault=false;
+    assassination_other_card=true;
+    assassination_sprite(widget,gem,0);assert(last_frame==stock);
+    assassination_other_card=false;
+    puts("PASS Model.3 36 native map state combinations, private planet sprite before selection, selected deployment gem, original frame/UV, no loose texture bind");
+    native_sprites=native_images=native_bases=0;
+    ui_game_state=HF_STATE_SHIP;
+    assassination_selected=62;
+    assassination_card_scope=true;
     for (ready_mask=0;ready_mask<=2;++ready_mask) {
-        assassination_sprite(widget,assassination_board_icon,0);
+        assassination_sprite(widget,stock,0);
         assert(!ui_slots && !ui_refresh && last_frame==stock);
     }
-    assassination_sprite(widget,assassination_board_icon,0);
+    assassination_sprite(widget,stock,0);
     assert(native_sprites==4 && ui_slots==1 && ui_refresh==1 && last_frame==stock);
     assert(slot_texture==assassination_board_icon && !memcmp(widget+0x114,crop,16));
-    assassination_selected=62;
     assassination_image(widget,aux);
     assert(ui_slots==2 && !native_images && slot_texture==assassination_board_icon);
     assassination_base_image(widget,0x1234,assassination_icon,0);
@@ -308,11 +381,12 @@ static void check_rc38_ui(void)
     assassination_base_image(widget,0x1234,assassination_board_icon,0);
     assert(ui_slots==4 && ui_refresh==4 && native_sprites==sprite_count+2 && !memcmp(widget,saved,sizeof saved));
     reject_at=0;failed=fail_mode=0;
-    puts("PASS rc38 board: unselected planet, transparent icon key, three APIs, preserve crop, stock fallback, material and texture gating");
+    puts("PASS Model.3 scoped card, three APIs, preserve crop, stock fallback, material and texture gating");
+    assassination_card_scope=false;
     ui_game_state=HF_STATE_MISSION;
     assassination_base_image(widget,0x1234,stock,0);
     assert(ui_slots==5 && last_frame==0x1234 && slot_texture==assassination_icon && !memcmp(widget+0x114,full,16));
-    assassination_image(widget,assassination_board_icon);
+    assassination_image(widget,gem);
     assert(ui_slots==6 && slot_texture==assassination_icon && ui_refresh==6);
     ui_game_state=HF_STATE_SHIP;runtime_core_ready=true;mission_card_original=fake_mission_card;
     uint8_t desc[0x30]={0};desc[0x1A]=21;
@@ -321,6 +395,12 @@ static void check_rc38_ui(void)
     mission_card(widget,0,desc);
     assert(!assassination_card_scope && !assassination_other_card && ui_slots==7 && slot_texture==assassination_board_icon);
     assert(assassination_ui_text_id(ACTION_KEY)==ACTION_KEY && !custom_ui_image(stock));
+    assert(!assassination_definition_enabled && !memcmp(definition,assassination_definition_original,sizeof definition));
+    assassination_selected=62;assert(assassination_enable_definition(true));
+    desc[0x1A]=21;mission_card(widget,0,desc);
+    assert(assassination_definition_enabled && !memcmp(definition+0x40,&gem,8));
+    assert(assassination_enable_definition(false));
+    assert(!memcmp(definition,assassination_definition_original,sizeof definition));
     puts("PASS rc38 card: correct frame, neighbour isolation and nested scope restoration, distinct in-mission red mask");
 }
 static void ui(void)
@@ -341,10 +421,20 @@ static void ui(void)
     assassination_selected=62;assassination_definition_address=(uintptr_t)row(62);
     assert(assassination_text(100)==text(100));
     assert(assassination_text(101)==text((uint32_t)(resource_hash("codex/ring_warden/objective/briefing#text")>>32)^1u));
-    uint8_t preview[0x130]={0};const HfRef stock=0xABCD;
+    uint8_t preview[0x130]={0};const HfRef stock=UINT64_C(0xc5643a851d1c1c85);
     memcpy(assassination_definition_original+0x40,&stock,8);memcpy(preview+0x118,&stock,8);put(preview+0x110,777);preview[0x124]=1;
     assassination_fix_preview(preview);assert(get(preview+0x110)==((uint32_t)(resource_hash("codex/ring_warden/objective/briefing#text")>>32)^1u) && preview[0x124]==1);
-    assert(!memcmp(preview+0x118,&assassination_board_icon,8));
+    assert(!memcmp(preview+0x118,&assassination_map_icon,8));
+    const HfRef alt=UINT64_C(0x46821e7f917d8195);
+    memcpy(assassination_definition_original+0x48,&alt,8);
+    memcpy(preview+0x118,&alt,8);assassination_fix_preview(preview);
+    assert(!memcmp(preview+0x118,&alt,8));
+    memcpy(preview+0x118,&assassination_board_icon,8);assassination_fix_preview(preview);
+    assert(!memcmp(preview+0x118,&assassination_map_icon,8));
+    memcpy(preview+0x118,&assassination_icon,8);assassination_fix_preview(preview);
+    assert(!memcmp(preview+0x118,&assassination_map_icon,8));
+    memcpy(preview+0x118,&stock,8);assassination_selected=21;assassination_fix_preview(preview);
+    assert(!memcmp(preview+0x118,&stock,8));assassination_selected=62;
     put(preview+0x110,888);memcpy(preview+0x118,&(HfRef){0xDEAD},8);uint8_t before[sizeof preview];memcpy(before,preview,sizeof before);
     assassination_fix_preview(preview);assert(!memcmp(before,preview,sizeof before));
     check_rc38_ui();

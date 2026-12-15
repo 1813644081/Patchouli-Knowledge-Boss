@@ -5,17 +5,21 @@
 #define assert(c) do {if (!(c)) {fprintf(stderr,"FAIL sky %d: %s\n",__LINE__,#c);exit(1);}} while (0)
 static HfEngineCore core;static void *core_ptr=&core;
 static uint8_t manager[0x100],table[0x40],buffers[3][512];
-static void *buffer_ptrs[]={NULL,buffers[1],buffers[2]},*world;
-static uint32_t entities[]={0,100,200},instances[]={0,10,20};
+enum { SCENE_SLOTS=85, SCENE_BYTES=16384 };
+static void *buffer_ptrs[SCENE_SLOTS]={NULL,buffers[1],buffers[2]},*world;
+static uint32_t entities[SCENE_SLOTS]={0,100,200},instances[SCENE_SLOTS]={0,10,20};
 static unsigned calls;static bool drop_write;
-static int memory_read(uintptr_t at,void *out,size_t bytes) {if(!at)return 1;memcpy(out,(void *)at,bytes);return 0;}
+static bool scene_testing,fail_once;
+static uint32_t fail_after_key,drop_key,box_writes;
+static uintptr_t blocked_address;
+static int memory_read(uintptr_t at,void *out,size_t bytes) {if(fail_once){fail_once=false;return 1;}if(!at||at==blocked_address)return 1;memcpy(out,(void *)at,bytes);return 0;}
 static uintptr_t globals(HfMod *mod,const char *name) {(void)mod;return !strcmp(name,"EngineCore") ? (uintptr_t)&core_ptr : 0;}
 static void logger(HfMod *mod,const char *message,...) {(void)mod;(void)message;}
 static void put32(void *p,uint32_t v) {memcpy(p,&v,4);}
 static void original_buffer(uint8_t *b,const char *mapping)
 {
     memset(b,0,512);put32(b,512);put32(b+4,4);
-    uint32_t keys[]={0x8e63db56,sky_field_keys[0],sky_field_keys[1],sky_field_keys[2]};memcpy(b+16,keys,sizeof keys);
+    uint32_t keys[]={0x8e63db56,sky_specs[0].key,sky_specs[1].key,sky_specs[2].key};memcpy(b+16,keys,sizeof keys);
     for(unsigned i=0;i<4;++i) {
         uint8_t *v=b+32+16*i;put32(v,i==0?3:i==3?2:4);
         if(i==3) {float n=1;memcpy(v+8,&n,4);continue;}
@@ -27,11 +31,13 @@ static void original_buffer(uint8_t *b,const char *mapping)
 }
 static void setter(void *m,uint32_t slot,uint32_t key,const NativeRenderVariant *value)
 {
-    assert(m==manager && slot==1 && (value->kind==2 || (value->kind==4 && value->count>=2 && value->count<=3)));++calls;
-    if(drop_write)return;
+    assert(m==manager && (slot==1 || (scene_testing && slot>0 && slot<SCENE_SLOTS)) && (value->kind==2 || (value->kind==4 && value->count>=2 && value->count<=3)));++calls;
+    if (slot==84) ++box_writes;
+    if(drop_write || drop_key==key)return;
+    if(fail_after_key==key) {fail_after_key=0;fail_once=true;}
     uint8_t *b=buffer_ptrs[slot];
     uint32_t count;memcpy(&count,b+4,4);
-    for(unsigned i=1;i<count;++i) {uint32_t found;memcpy(&found,b+16+4*i,4);if(found!=key)continue;
+    for(unsigned i=0;i<count;++i) {uint32_t found;memcpy(&found,b+16+4*i,4);if(found!=key)continue;
         uint8_t *v=b+16+count*4+16*i;
         if(value->kind==2)memcpy(v+8,&value->value.number,4);
         else {uint16_t off;memcpy(&off,v+8,2);memcpy(b+off,value->value.array,value->count*4);}return;
@@ -39,7 +45,7 @@ static void setter(void *m,uint32_t slot,uint32_t key,const NativeRenderVariant 
     assert(false);
 }
 static RenderProperty property(unsigned field)
-{RenderIdentity id;assert(render_slot(world,manager,1,&id));RenderProperty p;assert(render_read_property(&id,sky_field_keys[field],&p));return p;}
+{RenderIdentity id;assert(render_slot(world,manager,1,&id));RenderProperty p;assert(render_read_property(&id,sky_specs[field].key,&p));return p;}
 static void weather(float a,float b,float c)
 {float v[]={a,b,c};memcpy(buffers[1]+352,v,sizeof v);}
 static void cloud_buffer(unsigned profile)
@@ -51,7 +57,7 @@ static void cloud_buffer(unsigned profile)
     memcpy(v+8,&off,2);memcpy(v+10,&size,2);memcpy(b+off,sky_mappings[profile],size);
     for(unsigned i=1;i<count;++i) {
         const unsigned field=profile==SKY_CLOUD_LIGHT ? 3 : i+3;
-        put32(b+16+i*4,sky_field_keys[field]);v=b+16+count*4+i*16;
+        put32(b+16+i*4,sky_specs[field].key);v=b+16+count*4+i*16;
         put32(v,field==3 || field==7 ? 4 : 2);
         if(field==3 || field==7) {float values[]={1,1,1};if(field==7){values[0]=.04f;values[1]=-.03f;}
             off=(uint16_t)(272+i*16);size=field==3 ? 12 : 8;memcpy(v+8,&off,2);memcpy(v+10,&size,2);memcpy(b+off,values,size);
@@ -76,9 +82,12 @@ static void check_clouds(void)
         reset_encounter_sky();assert(!sky.world && !memcmp(original,buffers[1],512));
     }
 }
+static void scene_tests(void);
+static uint64_t test_resource_hash(const char *s)
+{return !strcmp(s,"content/art_shared/textures/noise_ion2") ? UINT64_C(0x2574e7817702f77c) : 0;}
 int main(void)
 {
-    HfApi mock={.size=sizeof mock,.read=memory_read,.global=globals,.log=logger};const HfApi *ptr=&mock;api=&mock;owner=(HfMod *)&ptr;
+    HfApi mock={.size=sizeof mock,.read=memory_read,.resource_hash=test_resource_hash,.global=globals,.log=logger};const HfApi *ptr=&mock;api=&mock;owner=(HfMod *)&ptr;
     world=calloc(1,0x230c80);assert(world);core.world_count=1;core.worlds=&world;
     void *m=manager,*v=table;memcpy((uint8_t *)world+0x230c78,&m,8);memcpy(manager,&v,8);memcpy(manager+0xe0,&world,8);
     render_set_property=setter;memcpy(table+0x28,&render_set_property,8);put32(manager+0xb8,3);put32(manager+0xbc,3);
@@ -102,11 +111,219 @@ int main(void)
     update_encounter_sky(world,SKY_PURPLE,8000);update_encounter_sky(world,SKY_PURPLE,9200);unsigned before=calls;entities[1]=999;reset_encounter_sky();assert(calls==before);entities[1]=100;
     original_buffer(buffers[1],sky_atmosphere_mapping);update_encounter_sky(world,SKY_PURPLE,10000);update_encounter_sky(world,SKY_PURPLE,11200);before=calls;core.world_count=0;reset_encounter_sky();assert(calls==before && !sky.world);core.world_count=1;
     original_buffer(buffers[1],sky_atmosphere_mapping);RenderIdentity id;assert(render_slot(world,manager,1,&id));
-    uint32_t malformed=0xffffffff;put32(buffers[1],malformed);RenderProperty p;assert(!render_read_property(&id,sky_field_keys[0],&p));
-    original_buffer(buffers[1],sky_atmosphere_mapping);p=property(1);p.values[0]=NAN;assert(!render_write_property(&id,sky_field_keys[1],&p));
-    p=property(1);p.values[0]=.2f;drop_write=true;assert(!render_write_property(&id,sky_field_keys[1],&p));drop_write=false;
+    uint32_t malformed=0xffffffff;put32(buffers[1],malformed);RenderProperty p;assert(!render_read_property(&id,sky_specs[0].key,&p));
+    original_buffer(buffers[1],sky_atmosphere_mapping);p=property(1);p.values[0]=NAN;assert(!render_write_property(&id,sky_specs[1].key,&p));
+    p=property(1);p.values[0]=.2f;drop_write=true;assert(!render_write_property(&id,sky_specs[1].key,&p));drop_write=false;
     NativeRenderSet missing=NULL;memcpy(table+0x28,&missing,8);before=calls;update_encounter_sky(world,SKY_PURPLE,12000);assert(calls==before);
-    memcpy(table+0x28,&render_set_property,8);reset_encounter_sky();check_clouds();free(world);
+    memcpy(table+0x28,&render_set_property,8);reset_encounter_sky();check_clouds();scene_tests();free(world);
     puts("PASS: production native property parser/types/bounds/identity/backend/writeback; exact atmosphere/cloud color/coverage/edge/speed fields; purple/meteor continuous transition; weather rebase/conditional restore/retry; reused slot/retired world; unrelated post effects untouched");
     return 0;
+}
+
+/* Run a sparse test scene by default. A developer can also replay a local
+ * full mission capture using PATCHOULI_SKY_CAPTURE. */
+static uint8_t scene[SCENE_SLOTS][SCENE_BYTES],original[SCENE_SLOTS][SCENE_BYTES];
+static uint8_t body_descriptor[24],body_unit[40];
+static uint8_t *scene_desc(uint32_t e) {return e==42 ? body_descriptor : NULL;}
+static void *scene_unit(uint32_t u) {return u==90 ? body_unit : NULL;}
+static uint64_t scene_resource(uint32_t u) {return u==90 ? unit_resource : 0;}
+static uint32_t get_u32(const uint8_t *p) {uint32_t n;memcpy(&n,p,4);return n;}
+static uint8_t *entry(unsigned slot,uint32_t key)
+{
+    uint8_t *p=scene[slot];
+    unsigned count=get_u32(p+4);
+    for (unsigned j=0;j<count;++j)
+        if (get_u32(p+16+4*j)==key) return p+16+4*count+16*j;
+    assert(false);return NULL;
+}
+static uint8_t *field_data(unsigned slot,uint32_t key)
+{
+    uint8_t *v=entry(slot,key);
+    uint32_t kind=get_u32(v);
+    return kind==4 || kind==3 ? scene[slot]+(get_u32(v+8)&0xffff) : v+8;
+}
+static RenderProperty sample(unsigned slot,unsigned f)
+{
+    RenderIdentity id;RenderProperty p;
+    assert(render_slot(world,manager,slot,&id));
+    assert(render_read_property(&id,sky_specs[f].key,&p));
+    return p;
+}
+#include "sky_scene.h"
+static bool full_capture;
+static void load_scene(void)
+{
+    const wchar_t *path=_wgetenv(L"PATCHOULI_SKY_CAPTURE");
+    const unsigned total=SCENE_SLOTS;
+    full_capture=path && *path;
+    if (full_capture) {
+        FILE *fp=_wfopen(path,L"rb");
+        assert(fp);
+        unsigned count=0,props=0;
+        assert(fread(&count,4,1,fp)==1 && count==total);
+        for (unsigned i=1;i<total;++i) {
+            uint32_t len=0;
+            assert(fread(&len,4,1,fp)==1 && len>16 && len<=SCENE_BYTES);
+            put32(original[i],len);
+            assert(fread(original[i]+4,1,len-4,fp)==len-4);
+            props+=get_u32(original[i]+4);
+        }
+        assert(props==1290 && fgetc(fp)==EOF);fclose(fp);
+    } else compact_scene();
+    for (unsigned i=1;i<total;++i) {
+        buffer_ptrs[i]=scene[i];instances[i]=i*10;entities[i]=get_u32(original[i]) ? i*100 : 0;
+    }
+    memcpy(scene,original,sizeof original);
+    put32(manager+0xb8,total);put32(manager+0xbc,total);
+    scene_testing=true;
+    initialization_committed=runtime_core_ready=runtime_records_ready=runtime_projectiles_ready=true;
+    describe_entity=scene_desc;unit_from_handle=scene_unit;unit_resource_name=scene_resource;
+    boss_resource=UINT64_C(1234567);unit_resource=UINT64_C(9876543);
+    memcpy(body_descriptor,&boss_resource,8);put32(body_descriptor+8,42);put32(body_descriptor+12,90);
+    memcpy(body_unit+0x18,&world,8);
+    boss=(BossInstance){.entity=42,.target=INVALID_ENTITY,.phase=1};
+    encounter_over=combat_authority_lost=false;
+    assert(!boss.music_active && !boss.has_target && !last_spell.start);
+    assert(matches_boss(42) && boss_world()==world && sample(84,SKY_BOX_INTENSITY).values[0]==0);
+}
+static void check_scene(bool meteor)
+{
+    static uint8_t compare[SCENE_SLOTS][SCENE_BYTES];
+    static const unsigned slots[SKY_PROFILES]={80,74,72,55,84};
+    memcpy(compare,scene,sizeof scene);
+    unsigned edits=0;
+    for (unsigned f=0;f<SKY_FIELDS;++f) {
+        if (f==SKY_BETA || (!meteor && f>=SKY_COVERAGE && f<=SKY_WIND)) continue;
+        unsigned slot=slots[sky_specs[f].profile];
+        RenderProperty p=sample(slot,f);
+        assert(p.count==sky_specs[f].channels);
+        size_t offset=(size_t)(field_data(slot,sky_specs[f].key)-scene[slot]);
+        assert(offset+4*p.count<=SCENE_BYTES);
+        assert(memcmp(compare[slot]+offset,original[slot]+offset,4*p.count));
+        memcpy(compare[slot]+offset,original[slot]+offset,4*p.count);
+        if (p.count==3) {
+            assert(p.values[2]>=p.values[0] && p.values[0]>p.values[1] && p.values[1]>0);
+            if (f==SKY_RAYLEIGH) {
+                assert(p.values[1]<.20f*p.values[2]);
+                assert(p.values[0]>.32f*p.values[2] && p.values[0]<.45f*p.values[2]);
+            }
+            if (f==SKY_AIR_LIGHT || f==SKY_HIGH_LIGHT) assert(p.values[2]<.017f);
+        }
+        if (f==SKY_BOX_INTENSITY) assert(p.values[0]>0 && p.values[0]*75.0f<3.0f);
+        printf("sample %s %u %08x",meteor?"meteor":"purple",slot,sky_specs[f].key);
+        for (unsigned k=0;k<p.count;++k) printf(" %.9g",(double)p.values[k]);
+        putchar('\n');++edits;
+    }
+    assert(edits==(meteor?15u:11u));
+    /* All bytes outside the allowed values, including every other scene
+     * component, key, type, object reference, direction and texture. */
+    assert(!memcmp(original,compare,sizeof original));
+}
+static void begin_scene(ULONGLONG now)
+{
+    assert(!sky.world);
+    tick_encounter_sky(HF_STATE_MISSION,now);
+    tick_encounter_sky(HF_STATE_MISSION,now+SKY_FADE_MS);
+    assert(sky.world==world && sky.mode==SKY_PURPLE);
+}
+static void restored(void)
+{
+    assert(!sky.world && !memcmp(scene,original,sizeof original));
+}
+static void scene_tests(void)
+{
+    load_scene();
+    unsigned before=calls;
+    tick_encounter_sky(HF_STATE_PREPARE_MISSION,20000);
+    put32(body_descriptor+12,0);tick_encounter_sky(HF_STATE_MISSION,20100);
+    put32(body_descriptor+12,90);put32(body_descriptor+8,43);tick_encounter_sky(HF_STATE_MISSION,20200);
+    put32(body_descriptor+8,42);body_descriptor[0]^=1;tick_encounter_sky(HF_STATE_MISSION,20300);body_descriptor[0]^=1;
+    assert(calls==before);restored();
+    tick_encounter_sky(HF_STATE_MISSION,20400);
+    assert(sky.world==world && sky.mode==SKY_PURPLE && calls==before);
+    float start=sample(80,SKY_RAYLEIGH).values[1];
+    tick_encounter_sky(HF_STATE_MISSION,21000);
+    float middle=sample(80,SKY_RAYLEIGH).values[1];
+    tick_encounter_sky(HF_STATE_MISSION,21600);
+    check_scene(false);
+    RenderProperty purple=sample(80,SKY_RAYLEIGH);
+    assert(start>middle && middle>purple.values[1] && fabsf(2*middle-start-purple.values[1])<.0001f);
+    before=calls;
+    for(unsigned t=21700;t<22700;t+=100)tick_encounter_sky(HF_STATE_MISSION,t);
+    assert(calls==before);
+    boss.phase=3;familiar_defeated=false;
+    tick_encounter_sky(HF_STATE_MISSION,22700);
+    assert(sky.mode==SKY_METEOR && calls==before);
+    tick_encounter_sky(HF_STATE_MISSION,23900);
+    check_scene(true);
+    assert(sample(80,SKY_RAYLEIGH).values[2]<purple.values[2]);
+    familiar_defeated=true;
+    tick_encounter_sky(HF_STATE_MISSION,24000);tick_encounter_sky(HF_STATE_MISSION,25200);
+    assert(sky.mode==SKY_PURPLE);
+    RenderProperty after=sample(80,SKY_RAYLEIGH);
+    assert(render_property_equal(&purple,&after));
+    boss.phase=1;
+    boss_departure.active=true;tick_encounter_sky(HF_STATE_MISSION,25201);restored();boss_departure.active=false;
+    begin_scene(26000);encounter_over=true;tick_encounter_sky(HF_STATE_MISSION,27201);restored();encounter_over=false;
+    begin_scene(28000);tick_encounter_sky(HF_STATE_PREPARE_MISSION,29201);restored();
+    begin_scene(30000);combat_authority_lost=true;tick_encounter_sky(HF_STATE_MISSION,31201);restored();combat_authority_lost=false;
+    begin_scene(32000);runtime_records_ready=false;tick_encounter_sky(HF_STATE_MISSION,33201);restored();runtime_records_ready=true;
+    begin_scene(34000);boss.entity=INVALID_ENTITY;tick_encounter_sky(HF_STATE_MISSION,35201);restored();boss.entity=42;
+    begin_scene(36000);body_descriptor[0]^=1;tick_encounter_sky(HF_STATE_MISSION,37201);restored();body_descriptor[0]^=1;
+    puts("PASS appearance without music/target, meteor, disappearance, transition, abort, authority loss and re-entry");
+
+    /* Missing/disabled native passes must not be forced on. */
+    field_data(84,0x05f6691cu)[0]=0;field_data(80,0x214b0356u)[0]=0;
+    before=box_writes;begin_scene(38000);
+    assert(box_writes==before && !memcmp(scene[55],original[55],SCENE_BYTES));
+    assert(sample(80,SKY_RAYLEIGH).values[1]==start);
+    assert(memcmp(scene[74],original[74],SCENE_BYTES));
+    reset_encounter_sky();
+    field_data(84,0x05f6691cu)[0]=1;field_data(80,0x214b0356u)[0]=1;restored();
+    uint8_t *texture=field_data(84,0xaf186ce9u);
+    texture[0]^=1;begin_scene(40000);
+    assert(sample(84,SKY_BOX_INTENSITY).values[0]==0);
+    reset_encounter_sky();texture[0]^=1;restored();
+    uint8_t *mid=entry(84,sky_specs[SKY_BOX_MID].key);
+    put32(mid,2);before=box_writes;begin_scene(42000);assert(box_writes==before);
+    reset_encounter_sky();put32(mid,4);restored();
+    drop_key=sky_specs[SKY_BOX_MID].key;begin_scene(44000);
+    assert(!memcmp(scene[84],original[84],SCENE_BYTES));
+    drop_key=0;tick_encounter_sky(HF_STATE_MISSION,45300);
+    assert(sample(84,SKY_BOX_INTENSITY).values[0]>0);
+    reset_encounter_sky();restored();
+    fail_after_key=sky_specs[SKY_RAYLEIGH].key;begin_scene(46000);
+    assert(!fail_after_key && !fail_once && sample(80,SKY_RAYLEIGH).values[1]==purple.values[1]);
+    reset_encounter_sky();restored();
+    begin_scene(48000);blocked_address=(uintptr_t)scene[84];before=box_writes;
+    tick_encounter_sky(HF_STATE_PREPARE_MISSION,49201);
+    assert(sky.world && sky.mode==SKY_RESTORE && box_writes==before);
+    blocked_address=0;tick_encounter_sky(HF_STATE_PREPARE_MISSION,49301);restored();
+    /* Same number of components: stream in a sky pass after the spawn. */
+    uint8_t *mapping=field_data(84,0x8e63db56u);
+    mapping[0]^=1;before=box_writes;begin_scene(50000);
+    assert(before==box_writes);mapping[0]^=1;
+    tick_encounter_sky(HF_STATE_MISSION,52300);
+    assert(sample(84,SKY_BOX_INTENSITY).values[0]>0);
+    /* Reusing a mapping at the same entity/instance must cancel ownership. */
+    memcpy(scene[84],original[84],SCENE_BYTES);mapping[0]^=1;before=box_writes;
+    tick_encounter_sky(HF_STATE_MISSION,52400);
+    assert(before==box_writes);
+    reset_encounter_sky();mapping[0]^=1;restored();
+    begin_scene(54000);
+    const float sun_set[]={.027f,.019f,.012f};
+    uint8_t *light=field_data(55,sky_specs[SKY_AIR_LIGHT].key);
+    memcpy(light,sun_set,sizeof sun_set);tick_encounter_sky(HF_STATE_MISSION,55300);
+    assert(memcmp(light,sun_set,sizeof sun_set));reset_encounter_sky();
+    assert(!memcmp(light,sun_set,sizeof sun_set));memcpy(scene[55],original[55],SCENE_BYTES);restored();
+    before=calls;
+    for(unsigned i=0;i<20;++i) {
+        begin_scene(56000u+1800u*i);
+        tick_encounter_sky(HF_STATE_PREPARE_MISSION,57201u+1800u*i);
+        restored();
+    }
+    assert(calls==before+440);
+    if(full_capture) puts("PASS skybox gradient + current mission 84 components / 1290 properties; 11 purple, 15 meteor; all remaining bytes identical");
+    else puts("PASS standalone sky fixture; 11 purple, 15 meteor; all remaining bytes identical");
+    puts("PASS skybox disabled/missing profile, fallback, malformed field, partial setter, interrupted readback, restoration retry, delayed load, reuse, weather, 20 restarts");
 }

@@ -19,9 +19,9 @@ static const HfEntityDef assassination_briefing_definition={
 static uintptr_t assassination_definition_address;
 static uint8_t assassination_definition_original[0xa0];
 static bool assassination_definition_enabled;
-/* In-mission widgets tint the red channel. Board widgets also sample alpha.
- * Never reuse the legacy, solid-colour archive key for either session icon. */
-static HfRef assassination_icon,assassination_board_icon;
+/* Map markers use a real 256x256 atlas entry and a matching BC3 image + material.
+ * The independent card and red-channel battle HUD must not be used as map sprites. */
+static HfRef assassination_icon,assassination_board_icon,assassination_map_icon;
 static HfFn_SetImageSprite mission_sprite_original;
 static HfFn_SetImageSpriteOrTexture mission_image_original;
 static HfFn_SetImageWithBase mission_base_original;
@@ -148,6 +148,15 @@ static bool assassination_ui_active(void)
     return !assassination_other_card && (assassination_card_scope || native_assassination_active());
 }
 
+static bool assassination_private_icon(HfRef key)
+{
+    return key && (key==assassination_icon || key==assassination_board_icon || key==assassination_map_icon);
+}
+static HfRef assassination_fallback_icon(void)
+{
+    HfRef resource=0;memcpy(&resource,assassination_definition_original+0x40,8);
+    return assassination_private_icon(resource) ? 0 : resource;
+}
 static bool assassination_stock_icon(HfRef resource)
 {
     /* +0x40 is the actual objective sprite, read by the native map and card.
@@ -166,10 +175,10 @@ typedef void (*AssassinationPreviewCache)(void *);
 static AssassinationPreviewCache assassination_preview_original[2];
 static void assassination_fix_preview(void *cache)
 {
-    if (!assassination_ui_active()) return;
+    if (!assassination_installed || assassination_publication_fault || !assassination_ui_active()) return;
     uint32_t title;HfRef icon;
     if (!read_value(cache,0x110,&title,4) || !read_value(cache,0x118,&icon,8)) return;
-    bool belongs=assassination_stock_icon(icon) || icon==assassination_icon || (icon && icon==assassination_board_icon);
+    bool belongs=assassination_stock_icon(icon) || assassination_private_icon(icon);
     for (unsigned at=0x34;at<=0x3C;at+=4) {
         uint32_t original;memcpy(&original,assassination_definition_original+at,4);
         belongs|=original && original==title;
@@ -177,7 +186,11 @@ static void assassination_fix_preview(void *cache)
     if (!belongs) return;
     const uint32_t own=(uint32_t)(api->resource_hash("codex/ring_warden/objective/briefing#text")>>32)^1u;
     api->write((uintptr_t)cache+0x110,&own,4);
-    api->write((uintptr_t)cache+0x118,&assassination_board_icon,8);
+    /* +0x48 on this build is not a sprite. Leave alternate media and
+     * unrelated previews intact. Only repair a missing, stock or stale icon. */
+    if (assassination_map_icon && icon!=assassination_map_icon &&
+        (!icon || icon==assassination_fallback_icon() || assassination_private_icon(icon)))
+        api->write((uintptr_t)cache+0x118,&assassination_map_icon,8);
 }
 static void assassination_preview0(void *cache) {assassination_preview_original[0](cache);assassination_fix_preview(cache);}
 static void assassination_preview1(void *cache) {assassination_preview_original[1](cache);assassination_fix_preview(cache);}
@@ -298,21 +311,32 @@ static uint32_t assassination_ui_text_id(uint32_t id)
 static void assassination_ui_text0(void *element,uint32_t id) {assassination_ui_text_original[0](element,assassination_ui_text_id(id));}
 static void assassination_ui_text1(void *element,uint32_t id) {assassination_ui_text_original[1](element,assassination_ui_text_id(id));}
 
+/* Translate a map key, never a UI element. The native setter retains the
+ * icon's full frame, material flags, sub-rect, and the parent's projection.
+ * Direct references to our own new mission row work before selection. */
+static HfRef assassination_map_request(HfRef key)
+{
+    if (!key) return 0;
+    const bool private_key=assassination_private_icon(key);
+    const bool ready=assassination_installed && !assassination_publication_fault &&
+        assassination_map_icon && !assassination_other_card;
+    if (private_key) {
+        if (!ready) return assassination_fallback_icon();
+        if (key==assassination_map_icon || assassination_ui_active()) return assassination_map_icon;
+        return assassination_fallback_icon();
+    }
+    if (!ready || !assassination_ui_active() || key!=assassination_fallback_icon()) return key;
+    return assassination_map_icon;
+}
 static HfRef custom_ui_image(HfRef resource)
 {
-    if (!resource) return 0;
-    const bool own=resource==assassination_icon || resource==assassination_board_icon;
-    /* The board builds thumbnails before a row is selected. Only a private
-     * icon key is sufficient in that case. Other hunts keep the game's art. */
-    if (!own && (!assassination_ui_active() || !assassination_stock_icon(resource))) return 0;
-    const uint32_t state=api->game_state ? api->game_state(owner) : 0;
-    const bool hud=!assassination_card_scope && (state==HF_STATE_MISSION || state==HF_STATE_PREPARE_MISSION);
-    return hud ? assassination_icon : assassination_board_icon;
-}
-
-static HfRef assassination_fallback_icon(void)
-{
-    HfRef resource=0;memcpy(&resource,assassination_definition_original+0x40,8);return resource;
+    /* Only explicit card draws and combat use the two loose 2D textures.
+     * In particular PrepareMission still renders projected atlas markers. */
+    if (!resource || !assassination_installed || assassination_publication_fault ||
+        !assassination_ui_active()) return 0;
+    if (!assassination_private_icon(resource) && !assassination_stock_icon(resource)) return 0;
+    if (assassination_card_scope) return assassination_board_icon;
+    return api->game_state && api->game_state(owner)==HF_STATE_MISSION ? assassination_icon : 0;
 }
 
 #if !PATCHOULI_PLAYER
@@ -321,12 +345,12 @@ static void assassination_icon_log(unsigned method,HfRef request,HfRef icon,unsi
     /* Normal map traffic used up the old diagnostic budget before the first
      * hunt card was drawn. Record each relevant route and outcome only once. */
     static _Thread_local unsigned seen[3][3];
-    unsigned surface=icon==assassination_icon ? 2u : assassination_card_scope ? 1u : 0u;
+    unsigned surface=icon==assassination_icon ? 2u : 1u;
     unsigned bit=1u<<(ready+(bound ? 4u : 0u));
     if (seen[surface][method]&bit) return;
     seen[surface][method]|=bit;
     PW_LOG(api, owner,"[AS-ICON-ROUTE] surface=%s method=%u request=%016llx icon=%016llx texture=%u material=%u bound=%u",
-        surface==2 ? "hud" : surface==1 ? "card" : "board",method,
+        surface==2 ? "hud" : "card",method,
         (unsigned long long)request,(unsigned long long)icon,ready&1u,(ready>>1u)&1u,bound);
 }
 #endif
@@ -365,9 +389,19 @@ static bool assassination_icon_image(void *element,HfRef icon,HfRef frame,uint8_
 static bool assassination_present_icon(void *element,HfRef request,HfRef base,uint8_t zero,unsigned method)
 {
     const HfRef icon=custom_ui_image(request);
-    if (!icon) return false;
-    const HfRef frame=base && base!=assassination_icon && base!=assassination_board_icon ?
-        base : assassination_fallback_icon();
+    if (!icon) {
+        const HfRef sprite=assassination_map_request(request);
+        /* Preserve stock base frames and ordinary texture requests. Only
+         * private icon keys in the base slot can require conversion. */
+        const HfRef frame=assassination_private_icon(base) ? assassination_map_request(base) : base;
+        if (sprite==request && frame==base) return false;
+        if (!element || (request && !sprite) || (base && !frame)) return true;
+        if (method==2 && mission_base_original) mission_base_original(element,frame,sprite,zero);
+        else if (method==1 && mission_image_original) mission_image_original(element,sprite);
+        else if (mission_sprite_original) mission_sprite_original(element,sprite,zero);
+        return true;
+    }
+    const HfRef frame=base && !assassination_private_icon(base) ? base : assassination_fallback_icon();
     if (!element || !frame || !mission_sprite_original) {
 #if !PATCHOULI_PLAYER
         assassination_icon_log(method,request,icon,0,false);
@@ -411,15 +445,14 @@ static bool assassination_enable_definition(bool enabled)
     if (!assassination_definition_address || assassination_definition_enabled==enabled) return true;
     uint8_t record[0xa0];
     memcpy(record,assassination_definition_original,sizeof record);
-    /* Preview map icons are baked while the board is generated, before a card
-     * is selected. Keep the borrowed template's icon available from startup. */
-    memcpy(record+0x40,&assassination_icon,8);
+    /* Only the active custom hunt gets the new atlas sprite. +0x48 and
+     * the source definition are preserved. Disabling restores all bytes. */
     if (enabled) {
         const uint32_t hud_title=(uint32_t)(api->resource_hash("codex/ring_warden/objective/briefing#text")>>32)^1u;
         const uint32_t summary=(uint32_t)(api->resource_hash("codex/ring_warden/objective/kill_patchouli#text")>>32)^3u;
         memcpy(record+0x34,&hud_title,4);memcpy(record+0x38,&hud_title,4);
         memcpy(record+0x3C,&summary,4);
-        memcpy(record+0x40,&assassination_icon,8);
+        if (assassination_map_icon) memcpy(record+0x40,&assassination_map_icon,8);
     }
     /* The native definition already accepts levels 1..11. Keep every gameplay field,
      * including its resource references and array descriptors, byte-for-byte. */
@@ -853,9 +886,9 @@ static bool assassination_install_table(void)
         }
     }
     if (objectives!=1) return false;
-    /* Keep native hunt media/identity; only the faction environment comes from Illuminate. */
-    /* +0x348 is not the objective sprite; preserve the native hunt row. */
-    memcpy(made+0x378,&assassination_board_icon,8);
+    /* The planet builds its marker before any card is selected. Only
+     * write to our private copy, never the donor row or shared atlas pages. */
+    if (assassination_map_icon) memcpy(made+0x378,&assassination_map_icon,8);
     uint32_t id;
     memcpy(&id,made,4);
     uintptr_t lists[25];uint32_t originals[25][32][2],proposed[25][32][2];
@@ -931,8 +964,6 @@ static bool assassination_install_table(void)
     }
     memcpy(assassination_published_row,made,sizeof assassination_published_row);
     assassination_row=free_row;
-    if (changed && assassination_definition_address && api->write(assassination_definition_address+0x40,&assassination_icon,8))
-        PW_LOG(api, owner,"[ASSASSINATION] initial preview icon write failed");
     if (changed) PW_LOG(api, owner,"[ASSASSINATION] installed native hunt row=%u id=%08x N10 Illuminate operations=%u",free_row,id,added);
     return true;
 }
@@ -1083,6 +1114,7 @@ static bool register_native_assassination(void)
     if (!assassination_objective_resource || !briefing) return false;
     assassination_icon=api->resource_hash("codex/ring_warden/icons/assassination_hud");
     assassination_board_icon=api->resource_hash("codex/ring_warden/icons/assassination_board");
+    assassination_map_icon=api->resource_hash("codex/ring_warden/icons/assassination_map");
     /* HellForge AddText's stable key. Its engine API slot serves these texts
      * to both direct UI callers and game.dll's EngineText wrapper. */
     assassination_title=(uint32_t)(api->resource_hash("codex/ring_warden/objective/kill_patchouli#text")>>32)^1u;

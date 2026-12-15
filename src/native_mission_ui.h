@@ -51,8 +51,14 @@ static void mission_card(void *card,uint64_t unused,const uint8_t *mission)
     const bool previous=assassination_card_scope,other=assassination_other_card;
     assassination_card_scope=assassination_installed && !assassination_publication_fault && row==assassination_row;
     assassination_other_card=!assassination_card_scope;
-    if (assassination_card_scope) assassination_enable_definition(true);
+    /* A hovered or nested card must not leave the shared objective pointing
+     * at its icon. Preserve the selected hunt across a neighbouring card. */
+    const bool was_enabled=assassination_definition_enabled;
+    const bool scoped=assassination_installed && !assassination_publication_fault &&
+        !assassination_generation_scope && was_enabled!=assassination_card_scope;
+    if (scoped) assassination_enable_definition(assassination_card_scope);
     mission_card_original(card,unused,mission);
+    if (scoped) assassination_enable_definition(was_enabled);
     assassination_card_scope=previous;
     assassination_other_card=other;
 }

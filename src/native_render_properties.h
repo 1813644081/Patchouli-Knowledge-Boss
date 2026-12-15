@@ -69,7 +69,9 @@ static bool render_read_property(const RenderIdentity *id,uint32_t key,RenderPro
         uint8_t value[16];
         if (!read_value(buffer,16u+header[1]*4u+i*16u,value,sizeof value)) return false;
         memcpy(&out->kind,value,4);
-        if (out->kind==2) {out->count=1;memcpy(out->values,value+8,4);}
+        /* Native boolean gates are read-only. Never force an absent pass on. */
+        if (out->kind==1) {out->count=1;out->values[0]=value[8] ? 1.0f : 0.0f;}
+        else if (out->kind==2) {out->count=1;memcpy(out->values,value+8,4);}
         else if (out->kind==3 || out->kind==4) {
             uint16_t offset=0,size=0;memcpy(&offset,value+8,2);memcpy(&size,value+10,2);
             if (offset<16u+20u*header[1] || (uint32_t)offset+size>header[0]) return false;
@@ -84,11 +86,6 @@ static bool render_read_property(const RenderIdentity *id,uint32_t key,RenderPro
         return true;
     }
     return true; /* no explicit override */
-}
-static bool render_mapping(const RenderIdentity *id,const char *mapping)
-{
-    RenderProperty value;
-    return render_read_property(id,UINT32_C(0x8e63db56),&value) && value.kind==3 && !strcmp(value.text,mapping);
 }
 static bool render_write_property(const RenderIdentity *id,uint32_t key,const RenderProperty *value)
 {

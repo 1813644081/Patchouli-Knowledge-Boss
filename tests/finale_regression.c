@@ -63,6 +63,11 @@ static void r79_remove(uint32_t handle,uint64_t resource)
     reference36.marks[handle-1].removed=fixture_time;
 }
 #include "finale_r79_reference.h"
+/* Model.6 changes only the barrage period. Preserve the frozen r79 trace source. */
+_Static_assert(FINALE_BOMB_INTERVAL_MS*2==700*3, "two thirds of the original frequency");
+_Static_assert(FINALE_BOMB_FIRST_MS==540 && FINALE_WARNING_MS==1500 && LAST_BARRAGE_MS==30000 &&
+               FINALE_RING_FIRST_MS==370 && FINALE_RING_INTERVAL_MS==425 && FINALE_STOP_BEFORE_END_MS==880,
+               "keep the rest of the finale timeline");
 
 static void shot36(void *s,uint32_t type,const float *p,const float *v,uint32_t actor,uint32_t z,uint64_t z2)
 {
@@ -214,7 +219,12 @@ static void compare36(unsigned n,unsigned step,ULONGLONG from,bool variable)
             targets[i].foot[1]=i*2.2f-.0013f*elapsed;
             targets[i].foot[2]=(float)i-7.5f;
         }
+        const unsigned prior_batches=r79_state.bombs;
         r79_tick(&pool36,fixture_time,elapsed);
+        if (r79_state.bombs!=prior_batches) {
+            CHECK(r79_state.bombs==prior_batches+1 && r79_state.next_bomb==fixture_time+700u);
+            r79_state.next_bomb+=350u;
+        }
         tick_finale_barrage(&pool36,fixture_time,elapsed);
         CHECK(actual36.count==reference36.count && actual36.warnings==reference36.warnings);
         CHECK(last_spell.rings==r79_state.rings && last_spell.bombs==r79_state.bombs);
@@ -243,9 +253,15 @@ static void compare36(unsigned n,unsigned step,ULONGLONG from,bool variable)
     CHECK(warning_logs==actual36.warnings && firing_logs==launched);
 #endif
     if (step==1) {
-        CHECK(last_spell.rings==70 && last_spell.bombs==41);
-        CHECK(launched==40*(n?n:1) && actual36.impacts==launched*(n>2?8:10));
+        CHECK(last_spell.rings==70 && last_spell.bombs==28);
+        CHECK(launched==27*(n?n:1) && actual36.impacts==launched*(n>2?8:10));
         CHECK(actual36.marks[0].at==from+540 && actual36.marks[0].removed==from+2040);
+        CHECK(actual36.warnings==28*(n?n:1) && actual36.count-actual36.impacts==8512);
+        for(unsigned i=0;i<actual36.warnings;++i) {
+            unsigned batch=i/(n?n:1);
+            CHECK(actual36.marks[i].at==from+540+1050*batch);
+            CHECK(actual36.marks[i].removed==(batch<27?from+2040+1050*batch:0));
+        }
     }
     fixture_time=from+30000;
     tick_finale_barrage(&pool36,fixture_time,30000);
@@ -261,7 +277,7 @@ static void compare36(unsigned n,unsigned step,ULONGLONG from,bool variable)
 #endif
     for (unsigned i=0;i<objects36;++i) CHECK(!alive36[i]);
     ++replays36;
-    printf("R79 n=%u step=%u variable=%u seed=%llu rings=%u ring_shots=%u batches=%u warnings=%u launched=%u bombs=%u canceled=%u\n",
+    printf("Model6 n=%u step=%u variable=%u seed=%llu rings=%u ring_shots=%u batches=%u warnings=%u launched=%u bombs=%u canceled=%u\n",
         n,step,variable,(unsigned long long)from,last_spell.rings,actual36.count-actual36.impacts,last_spell.bombs,
 #if PATCHOULI_PLAYER
         actual36.warnings,launched,actual36.impacts,actual36.warnings-launched);
@@ -401,18 +417,18 @@ static void timing36(void)
 {
     landed36(40000);
     for(unsigned i=0;i<3;i++) {
-        fixture_time=40540u+700u*i;tick_finale_barrage(&pool36,fixture_time,fixture_time-40000);
+        fixture_time=40540u+1050u*i;tick_finale_barrage(&pool36,fixture_time,fixture_time-40000);
     }
     CHECK(actual36.warnings==3 && !actual36.impacts);
-    fixture_time=43300;tick_finale_barrage(&pool36,fixture_time,3300);
+    fixture_time=44000;tick_finale_barrage(&pool36,fixture_time,4000);
 #if PATCHOULI_PLAYER
-    CHECK(actual36.warnings==4 && pending_marks36()==2 && !actual36.impacts && actual36.marks[0].removed==43300 && actual36.marks[1].removed==43300);
+    CHECK(actual36.warnings==4 && pending_marks36()==2 && !actual36.impacts && actual36.marks[0].removed==42640 && actual36.marks[1].removed==44000);
 #else
     CHECK(actual36.warnings==4 && abandoned36==2 && !actual36.impacts);
 #endif
-    const unsigned count=actual36.count;tick_finale_barrage(&pool36,fixture_time,3300);
+    const unsigned count=actual36.count;tick_finale_barrage(&pool36,fixture_time,4000);
     CHECK(actual36.count==count && actual36.warnings==4);
-    fixture_time=43440;tick_finale_barrage(&pool36,fixture_time,3440);
+    fixture_time=44140;tick_finale_barrage(&pool36,fixture_time,4140);
     CHECK(actual36.impacts==10 && actual36.marks[2].removed==fixture_time);
     fixture_time=49000;tick_finale_barrage(&pool36,fixture_time,9000);
 #if PATCHOULI_PLAYER
@@ -545,7 +561,7 @@ int main(void)
     compare36(0,16,517331u,true);
     compare36(0,0,4294997753ull,true);
     CHECK(replays36==26);
-    puts("PASS rc36 r79: 26 complete traces, point/marker/shot time, origins, directions, types, count, target changes and rollover");
+    puts("PASS Model6 1050ms: 26 complete traces, point/marker/shot time, origins, directions, types, count, target changes and rollover");
     landing36();guard36();timing36();net36();finish36();
     return 0;
 }

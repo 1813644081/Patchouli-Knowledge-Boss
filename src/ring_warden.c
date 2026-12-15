@@ -24,6 +24,7 @@
 #include "encounter_motion.h"
 #include "companion_lifecycle.h"
 #include "donor_pose.h"
+#include "patchouli_limb_fit.h"
 #include "music_stream.h"
 
 #define BOSS_GROUP "codex/ring_warden/patrol_group"
@@ -40,6 +41,7 @@
 #define NATIVE_BOLT 274u
 #define PATCHOULI_UNIT "codex/ring_warden/unit/patchouli"
 #define KOAKUMA_UNIT "codex/ring_warden/unit/koakuma"
+#define PATCHOULI_EXIT_UNIT "codex/ring_warden/effect/patchouli_exit"
 #define KOAKUMA_EXIT_UNIT "codex/ring_warden/effect/koakuma_exit"
 #define SPELL_SEAL_UNIT "codex/ring_warden/effect/spell_seal"
 #define FINALE_SEAL_UNIT "codex/ring_warden/effect/finale_seal"
@@ -50,7 +52,7 @@
 #define UNIT_RESOURCE_TYPE UINT64_C(0xe0a48d0be9a7453f)
 #define MATERIAL_RESOURCE_TYPE UINT64_C(0xeac0b497876adedf)
 #define PARTICLES_RESOURCE_TYPE UINT64_C(0xa8193123526fad64)
-#define RAGDOLL_PROFILE_TYPE UINT64_C(0x1d59bd6687db6b33)
+
 static HfRef purple_barrier_resource;
 #define HARVESTER_BUBBLE purple_barrier_resource
 #define SHIELD_IMPACT_UNIT "codex/ring_warden/effect/shield_impact"
@@ -317,7 +319,7 @@ static void poll_runtime_startup(ULONGLONG now);
 static void verify_core_projectiles(HfMod *,HfEvent,void *);
 static bool encounter_can_begin(void)
 {return initialization_committed && runtime_core_ready && runtime_records_ready && runtime_projectiles_ready;}
-static HfRef boss_resource;
+static HfRef boss_resource,boss_exit_resource;
 static uint32_t group_key;
 static BossInstance boss = {.entity = INVALID_ENTITY, .health_index = UINT32_MAX};
 static LastSpell last_spell;
@@ -348,6 +350,8 @@ static ULONGLONG status_until[MAX_BOSS_PLAYERS][ELEMENT_COUNT], next_status_refr
 static uint32_t status_targets[MAX_BOSS_PLAYERS];
 static uint32_t flash_unit, corpse_entity, corpse_unit;
 static ULONGLONG flash_started, corpse_recheck;
+static void end_encounter(ULONGLONG now);
+static bool boss_render_echo(void *world,ULONGLONG now);
 static HfRef finale_flash_resource;
 typedef struct {
     float points[MAX_BOSS_PLAYERS][3];
@@ -402,7 +406,7 @@ static HfFn_ShieldRecord shield_record;
 static HfRef phase_shield_resource;
 static int (*unit_physics_handles)(uint32_t unit, uint32_t mask, uint8_t *out);
 static HfFn_UnitTeleportLocalPosition unit_teleport_local_position;
-static void (*set_ragdoll_level)(const uint32_t *handles, uint32_t count, int level);
+
 static HfFn_CanGetResource can_get_resource;
 static HfFn_WorldSpawnUnit spawn_world_unit;
 static HfFn_WorldDestroyUnit destroy_world_unit;
@@ -479,6 +483,7 @@ static struct {
     HfRef resource;
     ULONGLONG start;
     float radius;
+    void *exit_world,*exit_object;
 } stone_bursts[16];
 static uint32_t laser_bolt, laser_damage;
 static uint32_t impact_bolts[2], impact_blasts[2], impact_damages[2];
@@ -946,17 +951,6 @@ static void clear_boss(void)
     music_stream_stop();
 }
 
-static void end_encounter(void)
-{
-    if (encounter_over || boss.entity==INVALID_ENTITY) return;
-    assassination_force_complete();
-#ifdef PATCHOULI_MISSION_TEST
-    assassination_confirm_death(boss.entity);
-#endif
-    clear_boss();
-    InterlockedExchange(&pending_cue, EXIT_CUE);
-}
-
 static bool health_descriptor(const void *descriptors, uint32_t index)
 {
     void *descriptor = NULL;
@@ -1119,33 +1113,6 @@ static uint32_t entity_unit(uint32_t entity)
 #include "rear_circle.h"
 
 
-/* Build 25480438's corpse service uses physics handle mask 5 and ragdoll
- * level 3 to retire bodies. Level 0 requests the full physics simulation. */
-static uint32_t activate_boss_ragdoll(uint32_t unit)
-{
-    /* Death only: hide the embedded circle using the same exported mapping
-     * as live restoration and the native collision actors. */
-    /* UnitNumSceneGraphItems is helldivers2.exe+0x2047B0.  A corpse's unit
-     * handle can be retired between the kill event and corpse_recheck; calling
-     * it on that stale handle is the exact access violation seen in r73. */
-    rear_circle_visibility(unit,false);
-    if (!unit || !unit_from_handle || !unit_from_handle(unit) || !unit_resource_name ||
-        !unit_physics_handles || !set_ragdoll_level || !can_get_resource) return 0;
-    const HfRef resource=unit_resource_name(unit);
-    if (resource!=unit_resource || !can_get_resource(RAGDOLL_PROFILE_TYPE,resource)) return 0;
-    _Alignas(16) uint8_t info[0x60] = {0};
-    if (unit_physics_handles(unit, 5, info) <= 0) return 0;
-    const uint32_t *handles;
-    uint32_t count;
-    uint32_t ids[16];
-    memcpy(&handles, info + 0x10, sizeof handles);
-    memcpy(&count, info + 0x40, sizeof count);
-    if (!count || count > sizeof ids / sizeof ids[0] ||
-        !read_value(handles, 0, ids, count * sizeof ids[0])) return 0;
-    set_ragdoll_level(ids, count, 0);
-    return count;
-}
-
 static void release_corpse_hit_actors(uint32_t unit)
 {
     if (!unit || !unit_from_handle || !unit_from_handle(unit) || !unit_resource_name ||
@@ -1161,19 +1128,6 @@ static void release_corpse_hit_actors(uint32_t unit)
     memcpy(&count,info+0x38,sizeof count);
     if (count && count<=sizeof ids/sizeof ids[0] && read_value(handles,0,ids,count*sizeof ids[0]))
         enable_unit_actors(ids,count,0);
-}
-
-static uint32_t protect_corpse(uint32_t entity,uint32_t unit,ULONGLONG now)
-{
-    corpse_entity=entity;
-    corpse_unit=unit;
-    corpse_recheck=now+110u;
-    circle_corpse_identity=(NativeIdentity){0};
-    native_identity(entity,boss_resource,boss.network,unit,NULL,&circle_corpse_identity);
-    circle_corpse_object=unit_from_handle && unit ? unit_from_handle(unit) : NULL;
-    circle_corpse_epoch=combat_epoch;
-    release_corpse_hit_actors(unit);
-    return activate_boss_ragdoll(unit);
 }
 
 static bool entity_position(uint32_t entity, float position[3])
@@ -1778,10 +1732,10 @@ static void sample_hand(unsigned clip, size_t joint, float time, float pose[12])
     for (unsigned i = 0; i < 12; ++i) pose[i] = from[i] + (to[i] - from[i]) * (frame-first);
 }
 
-static void apply_hand_pose(uint32_t unit, unsigned mode, float idle_time, float cast_time, float blend)
+static void apply_hand_pose(uint32_t unit, unsigned mode, float idle_time, float cast_time, float blend,bool hand_style)
 {
     if (!set_local_position) return;
-    const unsigned style = InterlockedCompareExchange(&visual_hand_style, 0, 0) ? 2u : 0u;
+    const unsigned style = hand_style ? 2u : 0u;
     const unsigned clip = mode >= 3 ? 5u : mode ? mode + style : 0u;
     for (unsigned i = 0; i < HAND_NODES; ++i) {
         float idle[12], cast[12];
@@ -1840,6 +1794,49 @@ static void koakuma_pose_frame(uint32_t unit,uint32_t now,uint32_t mark,float gl
     }
 }
 
+static void patchouli_pose_frame(uint32_t unit,uint32_t now,uint32_t mark,uint32_t hit,float glide,bool companion_defeated,bool hand_style)
+{
+    /* The animation graph reuses the donor's joint translations. Supply
+     * this rig's local pivots every frame, including the detached exit model.
+     * Arms below the collar already have a full translation/rotation track. */
+    if (set_local_position) {
+        for (size_t j=0;j<sizeof patchouli_limb_nodes/sizeof *patchouli_limb_nodes;++j)
+            set_local_position(unit,patchouli_limb_nodes[j],patchouli_limb_local[j]);
+    }
+    const unsigned raw_mode = mark & 7u;
+    const unsigned mode = raw_mode < LOCAL_CLIPS ? raw_mode : 0;
+    const float elapsed = (float)(now - (mark & ~7u));
+    const PhaseTuning *tuning = mode == 4 && companion_defeated ? &phase_three_regular : &phase_tuning[mode >= 3 ? mode - 2 : 0];
+    const float duration = mode >= 3 ? (float)spell_pose_ms(tuning) : 420.0f;
+    const float rise = mode >= 3 ? (float)tuning->windup * 0.64f : 100.0f;
+    const float blend = mode ? pose_envelope(elapsed, duration, rise, 260.0f) : 0.0f;
+    const float flinch = hit ? pose_envelope((float)(now - hit), 280.0f, 42.0f, 238.0f) : 0.0f;
+    const float breathe = 0.6f + 0.4f * sinf((float)(now % 2330u) * (6.283185307f / 2330.0f));
+    const float idle_time = (float)(now % 2333u) / 2333.0f;
+    for (size_t i = 0; i < POSE_JOINT_COUNT; ++i) {
+        const PoseJoint *joint = &pose_joints[i];
+        const float idle = joint->node == 53 ? 0.009f * breathe * (1.0f - blend) : 0.0f;
+        if (joint->node == 89 || joint->node == 90) {
+            const float face = (joint->node == 89 ? -0.020f : -0.012f) * blend * (1.0f - flinch) - 0.030f * flinch;
+            pose_joint(unit, joint, joint->basis[0], joint->basis[0], 0.0f, face);
+        } else {
+            float idle_basis[9], cast_basis[9];
+            sample_pose(0, i, idle_time, idle_basis);
+            if (glide > 0.0f) {
+                sample_pose(1, i, idle_time, cast_basis);
+                for (unsigned j = 0; j < 9; ++j) idle_basis[j] += (cast_basis[j] - idle_basis[j]) * glide;
+            }
+            if (joint->node == 88 && flinch > 0.0f)
+                pose_joint(unit, joint, idle_basis, joint->basis[6], flinch * 0.60f, idle);
+            else if (blend > 0.0f) {
+                sample_pose(mode < 3 ? mode + 1 : mode, i, elapsed / duration, cast_basis);
+                pose_joint(unit, joint, idle_basis, cast_basis, blend, idle);
+            } else pose_joint(unit, joint, idle_basis, idle_basis, 0.0f, idle);
+        }
+    }
+    apply_hand_pose(unit, mode, idle_time, duration > 0 ? elapsed / duration : 0, blend,hand_style);
+}
+
 static void apply_boss_pose(void *object)
 {
     const uint32_t boss_unit = (uint32_t)InterlockedCompareExchange(&visual_unit, 0, 0);
@@ -1868,42 +1865,11 @@ static void apply_boss_pose(void *object)
             (float)InterlockedCompareExchange(&familiar_moving,0,0)*.001f);
         return;
     }
-    const uint32_t mark = (uint32_t)InterlockedCompareExchange(&visual_cast, 0, 0);
-    const unsigned raw_mode = mark & 7u;
-    const unsigned mode = raw_mode < LOCAL_CLIPS ? raw_mode : 0;
-    const uint32_t now = (uint32_t)GetTickCount64();
-    const float elapsed = (float)(now - (mark & ~7u));
-    const PhaseTuning *tuning = mode == 4 && familiar_defeated ? &phase_three_regular : &phase_tuning[mode >= 3 ? mode - 2 : 0];
-    const float duration = mode >= 3 ? (float)spell_pose_ms(tuning) : 420.0f;
-    const float rise = mode >= 3 ? (float)tuning->windup * 0.64f : 100.0f;
-    const float blend = mode ? pose_envelope(elapsed, duration, rise, 260.0f) : 0.0f;
-    const uint32_t hit = (uint32_t)InterlockedCompareExchange(&visual_hit, 0, 0);
-    const float flinch = hit ? pose_envelope((float)(now - hit), 280.0f, 42.0f, 238.0f) : 0.0f;
-    const float breathe = 0.6f + 0.4f * sinf((float)(now % 2330u) * (6.283185307f / 2330.0f));
-    const float glide = (float)InterlockedCompareExchange(&visual_moving, 0, 0) * 0.001f;
-    const float idle_time = (float)(now % 2333u) / 2333.0f;
-    for (size_t i = 0; i < POSE_JOINT_COUNT; ++i) {
-        const PoseJoint *joint = &pose_joints[i];
-        const float idle = joint->node == 53 ? 0.009f * breathe * (1.0f - blend) : 0.0f;
-        if (joint->node == 89 || joint->node == 90) {
-            const float face = (joint->node == 89 ? -0.020f : -0.012f) * blend * (1.0f - flinch) - 0.030f * flinch;
-            pose_joint(unit, joint, joint->basis[0], joint->basis[0], 0.0f, face);
-        } else {
-            float idle_basis[9], cast_basis[9];
-            sample_pose(0, i, idle_time, idle_basis);
-            if (glide > 0.0f) {
-                sample_pose(1, i, idle_time, cast_basis);
-                for (unsigned j = 0; j < 9; ++j) idle_basis[j] += (cast_basis[j] - idle_basis[j]) * glide;
-            }
-            if (joint->node == 88 && flinch > 0.0f)
-                pose_joint(unit, joint, idle_basis, joint->basis[6], flinch * 0.60f, idle);
-            else if (blend > 0.0f) {
-                sample_pose(mode < 3 ? mode + 1 : mode, i, elapsed / duration, cast_basis);
-                pose_joint(unit, joint, idle_basis, cast_basis, blend, idle);
-            } else pose_joint(unit, joint, idle_basis, idle_basis, 0.0f, idle);
-        }
-    }
-    apply_hand_pose(unit, mode, idle_time, duration > 0 ? elapsed / duration : 0, blend);
+    const uint32_t mark=(uint32_t)InterlockedCompareExchange(&visual_cast,0,0);
+    const uint32_t now=(uint32_t)GetTickCount64();
+    const uint32_t hit=(uint32_t)InterlockedCompareExchange(&visual_hit,0,0);
+    const float glide=(float)InterlockedCompareExchange(&visual_moving,0,0)*.001f;
+    patchouli_pose_frame(unit,now,mark,hit,glide,familiar_defeated,InterlockedCompareExchange(&visual_hand_style,0,0)!=0);
 #if !PATCHOULI_PLAYER
     if (InterlockedCompareExchange(&pose_logged, 1, 0) == 0)
         PW_LOG(api, owner, "Boss upright pose applied, unit %08x, %u driven joints",
@@ -2020,7 +1986,9 @@ static void world_animations(void *world, float dt)
             original_update_unit(world, object);
         }
     }
-    familiar_render_echo(world,GetTickCount64());
+    const ULONGLONG now=GetTickCount64();
+    familiar_render_echo(world,now);
+    boss_render_echo(world,now);
 }
 
 #if !PATCHOULI_PLAYER
@@ -2331,7 +2299,7 @@ static void block_shield_damage(HfMod *mod, HfDamagePreEvent *event, void *user)
     (void)mod;
     (void)user;
     if (event->cancel) return;
-    if ((corpse_entity && event->damage.target==corpse_entity && entity_unit(corpse_entity)==corpse_unit) ||
+    if ((corpse_entity && event->damage.target==corpse_entity && circle_corpse_current()) ||
         familiar_corpse_matches(event->damage.target)) {
         event->cancel = 1;
         return;
@@ -2998,6 +2966,18 @@ static void update_stone_bursts(ULONGLONG now, bool clear)
         const uint32_t unit = stone_bursts[i].unit;
         if (!unit) continue;
         const HfRef resource = stone_bursts[i].resource;
+        /* Exit bursts outlive the encounter. Neither recycled unit handles
+         * nor a returning world may receive a scale or destruction request. */
+        if (stone_bursts[i].exit_world) {
+            void *world=NULL;
+            if (!unit_from_handle || !unit_resource_name || !stone_bursts[i].exit_object ||
+                !visual_world_active(stone_bursts[i].exit_world) ||
+                unit_from_handle(unit)!=stone_bursts[i].exit_object ||
+                !read_value(stone_bursts[i].exit_object,0x18,&world,sizeof world) ||
+                world!=stone_bursts[i].exit_world || unit_resource_name(unit)!=resource) {
+                stone_bursts[i].unit=0;continue;
+            }
+        }
         if (clear || now - stone_bursts[i].start >= STONE_BURST_MS) {
             remove_visual_unit(unit, resource);
             stone_bursts[i].unit = 0;
@@ -3010,7 +2990,7 @@ static void update_stone_bursts(ULONGLONG now, bool clear)
     }
 }
 
-static void emit_arcane_burst(const float origin[3], HfRef resource, float radius, ULONGLONG now)
+static void emit_arcane_burst_in(void *exit_world,const float origin[3], HfRef resource, float radius, ULONGLONG now)
 {
     if (!can_get_resource || !spawn_world_unit || !unit_from_handle || !unit_resource_name ||
         !queue_world_unit_destroy || !destroy_world_unit) return;
@@ -3020,9 +3000,11 @@ static void emit_arcane_burst(const float origin[3], HfRef resource, float radiu
     const unsigned slots = sizeof stone_bursts / sizeof stone_bursts[0];
     while (slot < slots && stone_bursts[slot].unit) ++slot;
     if (slot == slots) return;
-    const uint32_t parent = entity_unit(boss.entity);
-    void *world = NULL;
-    if (!parent || !read_value(unit_from_handle(parent), 0x18, &world, sizeof world) || !world) return;
+    void *world = exit_world;
+    if (!world) {
+        const uint32_t parent=entity_unit(boss.entity);
+        if (!parent || !read_value(unit_from_handle(parent), 0x18, &world, sizeof world) || !world) return;
+    } else if (!visual_world_active(world)) return;
     const float initial_scale = set_local_scale ? 0.25f : radius * .48f;
     const float pose[16] = {initial_scale,0,0,0, 0,initial_scale,0,0, 0,0,initial_scale,0,
                             origin[0],origin[1],origin[2],1};
@@ -3033,6 +3015,13 @@ static void emit_arcane_burst(const float origin[3], HfRef resource, float radiu
     stone_bursts[slot].resource = resource;
     stone_bursts[slot].start = now;
     stone_bursts[slot].radius = radius;
+    stone_bursts[slot].exit_world=exit_world;
+    stone_bursts[slot].exit_object=exit_world ? object : NULL;
+}
+
+static void emit_arcane_burst(const float origin[3], HfRef resource, float radius, ULONGLONG now)
+{
+    emit_arcane_burst_in(NULL,origin,resource,radius,now);
 }
 
 static void emit_element_burst(const float origin[3], unsigned element, ULONGLONG now)
@@ -3993,6 +3982,7 @@ static void fire_spell_wave(void *system, const PhaseTuning *tuning)
     }
 }
 
+#include "character_exit.h"
 #include "koakuma.h"
 #include "combat_transport.h"
 #if !PATCHOULI_PLAYER
@@ -4028,9 +4018,11 @@ static void collect_finale_victims(void)
 
 #include "finale_warning.h"
 
+static void boss_remember_pose(ULONGLONG now);
 static void finish_last_spell(ULONGLONG now)
 {
     if (!last_spell.finishing) {
+        boss_remember_pose(now);
         last_spell.finishing = true;
         /* Native completion is queued only after confirmed death. */
         release_boss_pose();
@@ -4038,13 +4030,12 @@ static void finish_last_spell(ULONGLONG now)
     if (now < last_spell.next_finish || boss.entity == INVALID_ENTITY) return;
     HfHealthManager *health = hf_global_HealthManager(owner);
     if (!health || !original_apply_damage) return;
-    const uint32_t entity = boss.entity, unit = entity_unit(entity);
+    const uint32_t entity = boss.entity;
     int32_t hp, maximum;
     uint32_t life;
     if (!read_boss_health(&hp,&maximum,&life)) return;
     if (life >= 2) {
-        protect_corpse(entity,unit,now);
-        end_encounter();
+        end_encounter(now);
         return;
     }
     last_spell.next_finish = now + 420u;
@@ -4060,13 +4051,8 @@ static void finish_last_spell(ULONGLONG now)
     original_apply_damage(health, entity, hit.kind, hit.element, hit.dealer, hit.attacker, hit.creditor,
                           hp > 0 ? (hp > 5000 ? hp : 5000) : -1, hit.s9, hit.s10, position, hit.direction,
                           hit.s13, hit.s14, hit.s15, hit.s16, hit.s17, hit.s18, hit.s19);
-    if (boss.entity != entity) {
-        const uint32_t handles=protect_corpse(entity,unit,now);
-        PW_LOG(api, owner,"Boss defeat confirmed, projectile hit actors retired, ragdoll handles %u",handles);
-    } else if (read_boss_health(&hp,&maximum,&life) && life >= 2) {
-        protect_corpse(entity,unit,now);
-        end_encounter();
-    }
+    if (boss.entity==entity && read_boss_health(&hp,&maximum,&life) && life>=2)
+        end_encounter(now);
 }
 
 static void tick_last_spell(ULONGLONG now)
@@ -4269,6 +4255,8 @@ static void step_attack(const float position[3], const float target[3], ULONGLON
 #endif
 #endif
 
+#include "boss_exit.h"
+
 static void spawned(HfMod *mod, const HfSpawnEvent *event, void *user)
 {
     if (!encounter_can_begin()) return;
@@ -4298,6 +4286,8 @@ static void spawned(HfMod *mod, const HfSpawnEvent *event, void *user)
         return;
     }
     const ULONGLONG now = GetTickCount64();
+    boss_exit_reset();
+    boss_spawn_update=event->info.update;
     mission_spawn_used = true;
     entrances[0]=(EntranceEffect){.entity=event->entity,.start=now};
     InterlockedExchange(&visual_heading, 0);
@@ -4337,6 +4327,7 @@ static void killed(HfMod *mod, const HfKillEvent *event, void *user)
         return;
     }
     if (event->victim == boss.entity && boss.entity != INVALID_ENTITY) {
+        if (event->info.update && event->info.update<boss_spawn_update) return;
         InterlockedExchange(&pending_boss_death,(LONG)event->victim);
         return;
     }
@@ -4362,6 +4353,7 @@ static void mission_end(HfMod *mod, const HfStateEvent *event, void *user)
 #if !PATCHOULI_PLAYER
     damage_audit_rpc_count=damage_audit_apply_count=0;
 #endif
+    boss_exit_reset();
     memset(observed_hp,0,sizeof observed_hp);
     tick_entrances(0,true);
     update_bolt_meshes(true);
@@ -4397,7 +4389,6 @@ static void mission_end(HfMod *mod, const HfStateEvent *event, void *user)
     memset(world_avatars, 0, sizeof world_avatars);
     memset(observed_players,0,sizeof observed_players);
     memset(observed_peers,0,sizeof observed_peers);
-    corpse_entity=corpse_unit=0;
     familiar_corpse=familiar_corpse_unit=0;
     next_patrol_attempt = 0;
 }
@@ -4493,10 +4484,37 @@ static void prepare_impact_rounds(void)
     PW_LOG(api, owner, "Boss five-moon and meteor impacts ready, native collision and shockwaves");
 }
 
+static void retire_encounter_sky(ULONGLONG now)
+{
+    if (sky.world && (sky.mode!=SKY_RESTORE || now>=sky.next)) {
+        reset_encounter_sky();
+        if (sky.world) sky.next=now+100u;
+    }
+}
+
+/* Use the local render world on both host and client. A spawn event can
+ * precede unit creation, so wait for a live native body on the normal tick. */
+static void tick_encounter_sky(uint32_t state,ULONGLONG now)
+{
+    if (state==HF_STATE_MISSION && encounter_can_begin() && !encounter_over &&
+        !combat_authority_lost && !boss_departure.active && boss.entity &&
+        boss.entity!=INVALID_ENTITY && matches_boss(boss.entity)) {
+        void *world=boss_world();
+        if (world && visual_world_active(world)) {
+            update_encounter_sky(world,meteor_interlude() ? SKY_METEOR : SKY_PURPLE,now);
+            return;
+        }
+    }
+    retire_encounter_sky(now);
+}
+
 static void tick(HfMod *mod, float dt, void *user)
 {
     poll_runtime_startup(GetTickCount64());
-    if (!initialization_committed || !runtime_core_ready) return;
+    if (!initialization_committed || !runtime_core_ready) {
+        if (sky.world) retire_encounter_sky(GetTickCount64());
+        return;
+    }
 #if !PATCHOULI_PLAYER
     __attribute__((cleanup(metric_finish))) MetricTimer timer=metric_begin(dt);
 #endif
@@ -4510,15 +4528,17 @@ static void tick(HfMod *mod, float dt, void *user)
     metric_poll(now);
 #endif
     const uint32_t death=(uint32_t)InterlockedExchange(&pending_boss_death,0);
-    if (death && death==boss.entity) {end_encounter();return;}
+    if (state!=HF_STATE_MISSION && boss_departure.active) boss_exit_reset();
+    if (state==HF_STATE_MISSION && death && death==boss.entity && (!last_spell.start || last_spell.finishing)) {
+        end_encounter(now);return;
+    }
     retry_encounter_rows(now);
 #if PATCHOULI_NATIVE_MISSION
     assassination_tick(now);
 #endif
-    if (state != HF_STATE_MISSION && state != HF_STATE_PREPARE_MISSION) {
-        if (sky.world && now>=sky.next) {reset_encounter_sky();if (sky.world) sky.next=now+100u;}
-        return;
-    }
+    if (state==HF_STATE_MISSION && boss_departure.active) boss_exit_tick(now);
+    if (state!=HF_STATE_MISSION || !encounter_can_begin()) tick_encounter_sky(state,now);
+    if (state != HF_STATE_MISSION && state != HF_STATE_PREPARE_MISSION) return;
     if (now >= next_finale_prepare && (!finale_package_resident || !finale_blast_ready)) {
         next_finale_prepare = now + 1500u;
         if (!finale_package_resident)
@@ -4543,6 +4563,7 @@ static void tick(HfMod *mod, float dt, void *user)
         }
     }
     tick_combat_transport(now);
+    tick_encounter_sky(state,now);
     if (combat_authority_lost) {
         if (InterlockedExchange(&finale_lock,0) || remote_finale_stage) {
             clear_finale_visuals();remote_finale_stage=remote_finale_tick=0;
@@ -4560,15 +4581,12 @@ static void tick(HfMod *mod, float dt, void *user)
     tick_familiar_flight(now);
     tick_boss_hud(now);
     tick_meteor_warnings(now);
-    if (boss.entity!=INVALID_ENTITY && (boss.music_active || boss.has_target || last_spell.start))
-        update_encounter_sky(boss_world(),meteor_interlude() ? SKY_METEOR : SKY_PURPLE,now);
-    else if (sky.world && now>=sky.next) {reset_encounter_sky();if (sky.world) sky.next=now+100u;}
 #ifdef PATCHOULI_MISSION_TEST
     tick_assassination(now);
 #endif
     update_music();
     update_cue();
-    update_stone_bursts(now, false);
+    if (!boss_departure.active) update_stone_bursts(now, false);
     update_moon_rings(now,false);
     tick_entrances(now,false);
     update_bolt_meshes(false);
@@ -4576,13 +4594,6 @@ static void tick(HfMod *mod, float dt, void *user)
     if (boss.entity != INVALID_ENTITY && host_simulates_boss()) {
         tick_arsenal(now);
 
-    }
-    if (corpse_unit && corpse_recheck && now>=corpse_recheck) {
-        corpse_recheck=0;
-        if (circle_corpse_current()) {
-            release_corpse_hit_actors(corpse_unit);
-            activate_boss_ragdoll(corpse_unit);
-        }
     }
     if (boss.entity == INVALID_ENTITY && (back_circle_unit || arsenal_start)) clear_arsenal();
     if (seal_unit && (boss.entity == INVALID_ENTITY || !boss.casting || now >= seal_until)) remove_seal();
@@ -4627,6 +4638,7 @@ static void tick(HfMod *mod, float dt, void *user)
         else sync_regular_moons(now);
     }
     sync_flight_height(now);
+    if (!last_spell.finishing && boss_pose_due(now)) boss_remember_pose(now);
     if (last_spell.start && host_simulates_boss()) {
         clear_small_stones(true);
         if (!last_spell.finishing && !last_spell.pulse_sent && !last_spell.waiting_target &&
@@ -4649,7 +4661,7 @@ static void tick(HfMod *mod, float dt, void *user)
     uint32_t life = 0;
     if (!read_boss_health(&health, &maximum, &life)) return;
     if (life >= 2 || (health <= 0 && life != 0)) {
-        end_encounter();
+        end_encounter(now);
         return;
     }
     const uint32_t unit = entity_unit(boss.entity);
@@ -4797,11 +4809,9 @@ static bool finish_runtime_bindings(HfMod *mod)
     if(!unit_resource_name)unit_resource_name=hf_fn_UnitResourceName(mod);
     if(!unit_resource_name)unit_resource_name = (HfFn_UnitResourceName)reviewed_engine_entry(
         0x1FC120, "48 83 EC 28 E8 97 17 EA FF 48 8B 40 30 48 8B 00 48 83 C4 28 C3");
-    /* The same two engine calls used by HellForge 0.5.0's corpse-freeze implementation. */
+    /* Enumerate native hit actors for death cleanup. Never request a ragdoll. */
     unit_physics_handles = (int (*)(uint32_t,uint32_t,uint8_t *))reviewed_engine_entry(
         0x7E1C20u, "48 89 5C 24 20 55 48 83 EC 20 8B C1 4D 8B D0 25 FF FF 3F 00 8B EA 4C 8D 0C 40");
-    set_ragdoll_level = (void (*)(const uint32_t *,uint32_t,int))reviewed_engine_entry(
-        0x7A3D00u, "85 D2 0F 84 E0 00 00 00 53 55 56 41 56 48 83 EC 28 48 89 7C 24 50 33 DB");
     if(!set_visibility)set_visibility=hf_fn_UnitSetUnitVisibility(mod);
     if(!set_visibility)set_visibility = (HfFn_UnitSetUnitVisibility)reviewed_engine_entry(
         0x205680, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 41 0F B6 F0 8B FA 8B D9 E8 24 82 E9 FF 4C 8B 50 18");
@@ -5108,6 +5118,7 @@ HF_MOD_EXPORT int hellforge_mod_init(const HfApi *hf, HfMod *mod)
     group_key = (uint32_t)(hf->resource_hash(BOSS_GROUP) >> 32);
     unit_resource = hf->resource_hash(PATCHOULI_UNIT);
     familiar_unit_resource = hf->resource_hash(KOAKUMA_UNIT);
+    boss_exit_resource = hf->resource_hash(PATCHOULI_EXIT_UNIT);
     familiar_exit_resource = hf->resource_hash(KOAKUMA_EXIT_UNIT);
     seal_resource = hf->resource_hash(SPELL_SEAL_UNIT);
     meteor_overhead_resource=hf->resource_hash("codex/ring_warden/effect/meteor_overhead");
@@ -5219,6 +5230,7 @@ init_failed:
 
 HF_MOD_EXPORT int hellforge_mod_unload(const HfApi *hf, HfMod *mod, uint32_t reason)
 {
+    if (initialization_committed && boss_departure.active) boss_exit_reset();
     reset_encounter_sky();
     (void)hf;
     (void)mod;

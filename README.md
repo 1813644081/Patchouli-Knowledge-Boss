@@ -1,8 +1,12 @@
 # Patchouli Knowledge Boss
 
-《绝地潜兵 2》帕秋莉·诺蕾姬独立 Boss 模组的运行源码与素材工程，当前为 **0.8.11-rc.38**。目标环境为 Windows x64、HellForge 0.5.0-beta、SDK 20、游戏 Build 25480438，使用 C23。
+《绝地潜兵 2》帕秋莉·诺蕾姬独立 Boss 模组的运行源码与素材工程。当前主分支对应 **0.8.11-rc.38 新模型玩家版 Model.7**，适用于 Windows x64、HellForge 0.5.0-beta、SDK 20、游戏 Build 25480438，使用 C23。
 
-**玩家下载**　请在 [rc.38 Release](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/tag/v0.8.11-rc.38) 选择 **-Player.zip**。原 **-HellForge.zip** 保留用于问题排查。两份包都可独立安装，请只启用一份。见[玩家安装说明](player/README.zh-CN.md)和[版本差异](docs/PLAYER_RC38.md)。
+[下载 Model.7 玩家版](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/v0.8.11-rc.38/Patchouli-Knowledge-Boss-0.8.11-rc.38-Model.7-Player.zip) · [所有 rc.38 安装包](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/tag/v0.8.11-rc.38) · [玩家安装说明](player/README.zh-CN.md) · [变更与测试](docs/PLAYER_RC38.md)
+
+**已知问题**　Model.7 的紫色天空在实测中出现持续闪烁。有光敏风险或遇到闪烁时请退出游戏，停用 Model.7，可改用同一 Release 下的原版玩家包。不同包共用同一模组 ID，请只启用一份。
+
+新模型版调整了帕秋莉的角色骨架、受击体、悬浮姿势和退场效果。决死轰炸间隔为 1.05 秒。星图与部署地图继续使用自定义宝石。单人历史记录和旧版界面改动见下方文档。
 
 rc.37 已完成一局光能族难度 10 单人独立斩杀。目标登记、决死后完成、撤离点激活、登机和胜利结算均已确认。
 
@@ -27,7 +31,7 @@ rc.38 将星图与简报的透明宝石和战斗目标栏的红色蒙版分开�
 | 路径 | 内容 |
 | --- | --- |
 | `src/` | 模组 C 源码、头文件及源码直接嵌入的三份动画数据 |
-| `assets/characters/` | 原人物工程，以及保留的 `*_rear_circle_rc25.blend` 身体法阵工程 |
+| `assets/characters/` | 当前帕秋莉工程 [patchouli_model5.blend](assets/characters/patchouli_model5.blend) 和历史 `*_rear_circle_rc25.blend` 身体法阵工程 |
 | `assets/characters/source/` | 法阵几何、原生 LOD、碰撞、发光材质与小恶魔退场外观的处理源码 |
 | `assets/materials/` | 法阵身体材质的可维护参数 |
 | `assets/models/` | 法阵、弹体、构造物等 GLB 素材 |
@@ -43,6 +47,6 @@ rc.38 将星图与简报的透明宝石和战斗目标栏的红色蒙版分开�
 
 模型处理的核心函数属于需保留的源码，见 [角色法阵处理源码](assets/characters/source/README.md)。rc.26 的实际修复实现与原生校验模块现已纳入仓库，文件与冻结源码包一致；外层构建、导出和封包入口仍在完整工程交付包中。
 
-`src/*.bin` 是 `ring_warden.c` 通过 `#embed` 读取的运行时动画输入，需要与源码一同保留。`patchouli_rear_circle_rc25.blend` 与 `koakuma_rear_circle_rc25.blend` 是rc.25从真正导出的原生资源冷回读得到的可编辑模型，包含完整身体和绑定96的独立刚性法阵。较早的rc.22至rc.24模型仅作历史来源保留。原有Blender输入保留以便追溯，勿把旧文件误作本轮导出结果。几何工程继续使用 rc.25 模型。游戏中的法阵材质以 rc.31 的 JSON 参数与 SDK 导出为准。旧 .blend 文件只用于查看几何。完整源码包提供资源生成、冷回读和封包工具。全部原始素材重新导出仍待补齐旧依赖。原退场语音 `voice/exit.wav` 仍缺失，未使用替代语音。
+动画输入保存在 src 的三份 .bin 文件中，编译时会直接嵌入 DLL。帕秋莉的当前可编辑模型沿用 Model.5 的骨架、贴图和受击体。小恶魔的可编辑模型见 [koakuma_rear_circle_rc25.blend](assets/characters/koakuma_rear_circle_rc25.blend)。更早的帕秋莉工程仅作历史参考。缺失的退场语音 voice/exit.wav 未使用其他素材替代。
 
 游戏测试项目见 [测试清单](docs/TESTING.md)。SDK 许可见 [LICENSE-SDK](app/sdk/LICENSE-SDK)；模型、贴图和音频的权利归各自原作者。

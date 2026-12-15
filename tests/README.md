@@ -45,3 +45,10 @@
 ## rc.38 玩家配置
 
 运行相同的任务、AI、构造物、法阵、决死及音频夹具时，可定义 PATCHOULI_PLAYER=1、PATCHOULI_NATIVE_MISSION=1 和 PATCHOULI_DIAGNOSTICS=0。玩家用例直接检查命中结果、完整的预警和发射轨迹、失效目标与重复提交、落地后的计时和音频线程回收。音频生命周期需用同一配置编译驱动 DLL。damage_regression.c 专门检查诊断回调，仅在开发配置下运行。
+
+## 新模型玩家版
+
+- boss_exit_regression.c 检查真死亡、消散、任务结束与实体复用。
+- limb_pose_regression.c 比对悬浮及施法骨架。运行前请创建 build/player 作为帧数据输出目录。
+- finale_regression.c 检查决死的 1.05 秒轰炸周期和 1.5 秒预警。
+- sky_regression.c 默认使用 sky_scene.h 的精简场景，包含大气、云、天空盒、光照和无关组件，不依赖外部采集文件。开发时可选用环境变量 PATCHOULI_SKY_CAPTURE 指向对应版本的完整场景测试输入。该输入不随仓库分发。

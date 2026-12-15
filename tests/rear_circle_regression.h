@@ -3,7 +3,7 @@ static HfHealthManager circle_manager;
 static void *circle_manager_ptr=&circle_manager;
 static uint8_t circle_record[0x1b8],circle_ext[0x1c];
 static uint32_t circle_nodes_count=100,circle_named_node=96,circle_actor_limit=33;
-static unsigned circle_scale_calls,circle_enabled_actors;
+static unsigned circle_scale_calls,circle_enabled_actors,circle_disabled_actors;
 static HfRef circle_unit_resource;
 static float circle_scale,circle_point[3]={7,8,9};
 static bool circle_name_exists=true;
@@ -26,7 +26,7 @@ static uint32_t circle_actor(uint32_t unit,uint32_t name,uint32_t *index)
     return 0;
 }
 static void circle_enable(const uint32_t *ids,uint32_t count,int enabled)
-{assert(count==circle_actor_limit && enabled==1);for(unsigned i=0;i<count;++i)assert(ids[i]==i+1);circle_enabled_actors+=count;}
+{assert(count==circle_actor_limit);for(unsigned i=0;i<count;++i)assert(ids[i]==i+1);if(enabled)circle_enabled_actors+=count;else circle_disabled_actors+=count;}
 static void circle_health(int32_t hp,uint32_t life)
 {memcpy(circle_record+0x14,&hp,4);memcpy(circle_record+0x19c,&life,4);}
 static void test_rear_circle(void)
@@ -52,7 +52,11 @@ static void test_rear_circle(void)
     float pose[16];assert(rear_circle_pose(42,3.25f,pose) && !memcmp(pose+12,circle_point,12));
     enable_rear_circle_actors(123);assert(circle_enabled_actors==33 && circle_scale==1);
     circle_health(0,2);enable_rear_circle_actors(123);assert(circle_enabled_actors==33);
-    protect_corpse(42,123,1000);assert(circle_scale<.001f && circle_corpse_current());
+    NativeIdentity body;
+    assert(native_identity(42,boss_resource,77,123,world,&body));
+    HfFn_UnitSetUnitVisibility saved_hide=set_visibility;set_visibility=NULL;
+    protect_corpse(&body,1000);set_visibility=saved_hide;
+    assert(circle_scale<.001f && circle_corpse_current() && circle_disabled_actors==33);
     /* A new owner of the same entity/unit numbers must not inherit the hide. */
     memcpy(fixture_descriptor+16,&(uint32_t){78},4);boss.network=78;circle_health(500,0);
     assert(!circle_corpse_current());enable_rear_circle_actors(123);assert(circle_scale==1 && circle_enabled_actors==66);
@@ -77,7 +81,7 @@ static void test_rear_circle(void)
     ++familiar_life.epoch;assert(!restore_live_rear_circle(123));--familiar_life.epoch;
     familiar_life.object=NULL;assert(!restore_live_rear_circle(123));familiar_life.object=fixture_unit_object;
     enable_rear_circle_actors(123);assert(circle_enabled_actors==91 && circle_scale==1);
-    circle_health(0,2);assert(!restore_live_rear_circle(123));activate_boss_ragdoll(123);assert(circle_scale<.001f);
+    circle_health(0,2);assert(!restore_live_rear_circle(123));assert(rear_circle_visibility(123,false) && circle_scale<.001f);
     circle_health(500,0);assert(restore_live_rear_circle(123) && circle_scale==1);
     familiar_entity=familiar_unit=0;familiar_world=NULL;familiar_life=(CompanionLife){0};
     encounter_over=prior_end;combat_authority_lost=prior_loss;boss.entity=INVALID_ENTITY;

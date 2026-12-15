@@ -1,21 +1,39 @@
 # rc.38 玩家版
 
-在 [rc.38 下载页](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/tag/v0.8.11-rc.38) 选择文件名以 `-Player.zip` 结尾的附件。模组管理器显示版本 `0.8.11-rc.38.player.1`。两个附件使用同一模组 ID，只启用一份。安装方法及任务入口见[玩家说明](../player/README.zh-CN.md)。
+[下载 Model.7](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/v0.8.11-rc.38/Patchouli-Knowledge-Boss-0.8.11-rc.38-Model.7-Player.zip) · [rc.38 全部附件](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/tag/v0.8.11-rc.38) · [安装与任务入口](../player/README.zh-CN.md)
 
-## 玩家包的范围
+## Model.7 新模型玩家版
+
+**已知问题**　已在一次单人任务中观察到持续的天空闪烁。出现闪烁时请退出并停用此版。可在同一 Release 选择原版玩家包回退。
+
+- 新模型与任务图标　替换帕秋莉模型、骨架、动作和受击体，保留原法阵。调整新模型的碰撞标志，星图和部署地图继续使用自定义宝石。
+- Model.4　决死结束并确认击败后，帕秋莉保持完整姿势，身体和服装伴随光效一起消散。
+- Model.5　修正悬浮状态下的腿部内折，调整手臂、袖口和手腕的衔接。[可编辑模型](../assets/characters/patchouli_model5.blend)仍适用于当前版本。
+- Model.6　决死轰炸间隔由 0.70 秒延长至 1.05 秒，频率为原来的三分之二。1.5 秒预警和环形弹幕节奏保留。
+- Model.7　帕秋莉出现在任务场景时天空转紫，陨石阶段加深，退场后还原。部分场景中天气重新写入原色，造成闪烁。
+
+Model.7 通过 13 组玩家配置及 4 组开发配置的离线测试。HellForge 独立还原的 249 条资源与 Model.6 一致。离线着色器测试无法复现游戏逐帧更新天气的时序，实机天色仍待修复。多人尚未验收。
+
+安装包 SHA-256 为 77d95e1d3200a9c0794eed59bbec2149c8ef1a9f05462f4fc7b359f85db9e03f。
+
+## 原 rc.38 玩家版存档
+
+[原版玩家源码](https://github.com/1813644081/Patchouli-Knowledge-Boss/tree/ec800bf8460c5b2fe1386c170be04455a786a321)对应 0.8.11-rc.38.player.1。下方是初版记录。
+
+### 玩家包的范围
 
 - 保留原生独立斩杀、击杀任务提示、星球及战斗图标、四阶段战斗、法阵判定、小恶魔退场、炮塔回收、决死、环境变化、联机同步和音频。
 - 移除用于记录命中接触和目标数量的两个额外回调，关闭伤害来源分类、击中位置采样、模型姿势回读、帧耗时统计、UI 文本扫描、任务表转储以及开发日志。玩家 DLL 没有测试任务、诊断订阅或独立的调试符号。
 - 地面和障碍查询用于计算落点和避障。视觉对象登记用于处理回收和场景卸载。记录炮塔最后一次有效生命值可避免实体丢失后恢复满血。这些功能在玩家版中保留。
 - 玩家安装包保留 10 个现有音频文件、图标蒙版、会话资源定义、原始资源配方和重建数据。制作工程、额外贴图、测试程序、日志、开发文档和符号均不随包分发。缺失的原始退场语音没有用替代音频填充。
 
-## 维护方式
+### 维护方式
 
-使用同一份 C23 运行源码。玩家配置启用 `PATCHOULI_PLAYER=1`、`PATCHOULI_NATIVE_MISSION=1`、`PATCHOULI_DIAGNOSTICS=0` 和 `NDEBUG`，不定义 `PATCHOULI_MISSION_TEST`。独立的预编译包元数据见 [manifest.player.json](../player/manifest.player.json)。普通开发配置仍使用根目录清单。玩家配置与任务禁用、诊断或测试模式冲突时，编译会明确报错。
+使用同一份 C23 运行源码。玩家配置启用 `PATCHOULI_PLAYER=1`、`PATCHOULI_NATIVE_MISSION=1`、`PATCHOULI_DIAGNOSTICS=0` 和 `NDEBUG`，不定义 `PATCHOULI_MISSION_TEST`。独立的预编译包元数据见 [manifest.player.json](https://github.com/1813644081/Patchouli-Knowledge-Boss/blob/ec800bf8460c5b2fe1386c170be04455a786a321/player/manifest.player.json)。普通开发配置仍使用根目录清单。玩家配置与任务禁用、诊断或测试模式冲突时，编译会明确报错。
 
 Git 标签 `v0.8.11-rc.38` 指向原版源码。玩家版对应的源码提交链接列在同一个 Release 的说明中。
 
-## 离线验证
+### 离线验证
 
 - 玩家配置通过 11 组离线回归，开发配置通过 16 组。玩家版直接观察原生状态和模拟输出，验证任务登记、法阵与本体伤害、丢失后血量恢复、26 组决死轨迹、预警取消、音频切换与卸载。
 - 对最终 ZIP 重新解压并调用 HellForge 0.5.0-beta。使用 Build 25480438 的本地资源完成 5 个数据文件还原，合计 309,014,944 字节，SHA-256 逐项匹配原 rc.38。另已验证两个图标的纹理格式、材质引用和透明通道。

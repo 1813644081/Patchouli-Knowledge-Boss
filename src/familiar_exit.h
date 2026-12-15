@@ -1,13 +1,7 @@
 /* The live rig has its own translated joints. Do not hand that pose to
  * the donor's unconstrained ragdoll. The short-lived exit model has a
  * separate unit key and no Physics, ragdoll profile, entity or Health. */
-enum { FAMILIAR_HOLD_MS=140, FAMILIAR_EXIT_MS=760 };
-typedef struct {
-    uint32_t unit,epoch,generation,frame,cast;
-    void *world,*object;
-    float heading,glide,root[3];
-    ULONGLONG start;
-} FamiliarExit;
+typedef CharacterExit FamiliarExit;
 static FamiliarExit familiar_echo;
 static volatile LONG familiar_echo_unit;
 static struct {
@@ -32,10 +26,7 @@ static void familiar_remember_root(const float point[3],ULONGLONG now)
 }
 static bool familiar_echo_owned(const FamiliarExit *e)
 {
-    void *world=NULL;
-    return e->unit && e->object && e->world && familiar_exit_resource && unit_from_handle && unit_resource_name &&
-        unit_from_handle(e->unit)==e->object && read_value(e->object,0x18,&world,sizeof world) &&
-        e->world==world && visual_world_active(world) && unit_resource_name(e->unit)==familiar_exit_resource;
+    return character_echo_owned(e,familiar_exit_resource);
 }
 static void familiar_remove_echo(void)
 {
@@ -50,24 +41,8 @@ static bool familiar_render_echo(void *world,ULONGLONG now)
     if (!unit) return false;
     const FamiliarExit e=familiar_echo;
     if (unit!=e.unit || world!=e.world || combat_epoch!=e.epoch || e.generation!=familiar_dead.generation ||
-        encounter_over || combat_authority_lost || now<e.start || now-e.start>=FAMILIAR_EXIT_MS ||
-        !familiar_echo_owned(&e) || !set_local_position || !set_local_rotation || !set_local_scale ||
-        !node_count || node_count(unit)!=100u) return false;
-    const float fraction=clampf(((float)(now-e.start)-FAMILIAR_HOLD_MS)/(FAMILIAR_EXIT_MS-FAMILIAR_HOLD_MS),0,1);
-    const float t=fraction*fraction*(3-2*fraction);
-    const float k=1.0f-.985f*t;
-    _Alignas(16) const float hidden[4]={.0001f,.0001f,.0001f,0},scale[4]={k,k,k,0};
-    /* Contract around the torso into the existing ring/burst, never stretch
-     * individual joints or scale the live hit actors. */
-    _Alignas(16) const float root[4]={e.root[0],e.root[1],e.root[2]+1.6f*(1-k),0};
-    _Alignas(16) const float rotation[4]={0,0,sinf(e.heading*.5f),cosf(e.heading*.5f)};
-    set_local_scale(unit,REAR_CIRCLE_NODE_INDEX,hidden);
-    set_local_rotation(unit,0,rotation);set_local_position(unit,0,root);
-    koakuma_pose_frame(unit,e.frame,e.cast,e.glide);
-    set_local_scale(unit,0,scale);
-    if ((uint32_t)InterlockedCompareExchange(&familiar_echo_unit,0,0)!=unit || !familiar_echo_owned(&e)) return false;
-    if (original_update_unit) original_update_unit(world,e.object);
-    return true;
+        encounter_over || combat_authority_lost) return false;
+    return character_draw_echo(&e,familiar_exit_resource,&familiar_echo_unit,true,now);
 }
 static void familiar_start_echo(const float root[3],ULONGLONG now,bool cached)
 {
@@ -137,7 +112,7 @@ static void familiar_begin_exit(ULONGLONG now,bool host)
                                             familiar_network,familiar_world};
     familiar_dead.epoch=combat_epoch;familiar_dead.generation=familiar_life.generation;
     familiar_dead.object=bound ? familiar_life.object : NULL;familiar_dead.host=host;
-    familiar_dead.retire=host && bound ? now+FAMILIAR_EXIT_MS+100 : 0;
+    familiar_dead.retire=host && bound ? now+CHARACTER_EXIT_MS+100 : 0;
     InterlockedExchange(&familiar_root_active,0);
     float root[3];
     if (recent) memcpy(root,familiar_last_root.root,12);
@@ -153,7 +128,7 @@ static void familiar_begin_exit(ULONGLONG now,bool host)
     }
     PW_LOG(api, owner,"[KOAKUMA-EXIT] gen=%u entity=%08x host=%u source=%s echo=%08x duration_ms=%u bound=%u named_disabled=%u",
         familiar_dead.generation,familiar_life.entity,host,recent?"live":have_root?"root":"missing",
-        (uint32_t)familiar_echo_unit,FAMILIAR_EXIT_MS,bound,disabled);
+        (uint32_t)familiar_echo_unit,CHARACTER_EXIT_MS,bound,disabled);
 }
 static void familiar_exit_tick(ULONGLONG now)
 {
