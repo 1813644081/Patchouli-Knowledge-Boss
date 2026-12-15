@@ -62,10 +62,12 @@ static bool render_read_property(const RenderIdentity *id,uint32_t key,RenderPro
         !read_value(buffers,id->slot*sizeof buffer,&buffer,sizeof buffer) || !buffer ||
         !read_value(buffer,0,header,sizeof header) || header[0]<16 || header[0]>65536 || header[1]>256 ||
         16u+20u*header[1]>header[0] || header[2]>header[0] || header[3]>header[0]) return false;
+    /* The weather callback may run many times per frame. Read the bounded
+     * key table in one SDK call, never retain a pointer across a setter. */
+    uint32_t keys[256];
+    if (header[1] && !read_value(buffer,16u,keys,header[1]*sizeof *keys)) return false;
     for (unsigned i=0;i<header[1];++i) {
-        uint32_t found=0;
-        if (!read_value(buffer,16u+i*4u,&found,4)) return false;
-        if (found!=key) continue;
+        if (keys[i]!=key) continue;
         uint8_t value[16];
         if (!read_value(buffer,16u+header[1]*4u+i*16u,value,sizeof value)) return false;
         memcpy(&out->kind,value,4);

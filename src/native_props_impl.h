@@ -3,8 +3,10 @@ static uint32_t enable_native_prop_actor(uint32_t unit,unsigned kind)
     if (!unit || kind>PROP_STONE || !actor_by_name || !enable_unit_actors) return UINT32_MAX;
     const uint32_t actor=actor_by_name(unit,native_construct_actor_names[kind],NULL);
     if (!actor || actor==UINT32_MAX) return UINT32_MAX;
-    toggle_unit_hit_actors(unit,true);
-    if (enable_unit_actors) enable_unit_actors(&actor,1,1);
+    /* The private tower has one authored hurt capsule. Do not enable the
+     * inherited Watcher actors as extra targets when arming it. */
+    if (kind!=PROP_TOWER) toggle_unit_hit_actors(unit,true);
+    enable_unit_actors(&actor,1,1);
     return actor;
 }
 
@@ -49,6 +51,13 @@ static bool native_prop_health(uint32_t entity,int32_t *hp,uint32_t *life)
 /* r79's root teleport + UpdateUnit also works for a carrier without a motion
  * record. All prop positioning goes through this entry, never through Boss
  * parenting or MoveObject's unrelated output arrays. */
+static bool prop_pose_current(const NativeProp *prop,const NativeIdentity *id,void *object,
+                              uint32_t epoch,uint32_t generation)
+{
+    return epoch==combat_epoch && prop->generation==generation && (uint32_t)prop->entity==id->entity &&
+        !prop->retiring && !prop->killed && prop->unit==id->unit && prop->world==id->world &&
+        native_identity(id->entity,id->resource,id->network,id->unit,id->world,NULL) && unit_from_handle(id->unit)==object;
+}
 static _Thread_local bool native_prop_pose_busy;
 static bool native_prop_pose(uint32_t unit,void *world,void *object)
 {
@@ -73,16 +82,22 @@ static bool native_prop_pose(uint32_t unit,void *world,void *object)
         else set_local_position(unit,0,goal);
         /* A native callback may retire/reuse this slot. Never submit a stale
          * object after the teleport returns. The original bypasses our hook. */
-        bool same=epoch==combat_epoch && prop->generation==generation && (uint32_t)prop->entity==identity.entity && !prop->killed &&
-            prop->unit==unit && prop->world==world &&
-            native_identity(identity.entity,identity.resource,identity.network,unit,world,NULL) && unit_from_handle(unit)==object;
+        bool same=prop_pose_current(prop,&identity,object,epoch,generation);
         if (same) original_update_unit(world,object);
-        same=same && epoch==combat_epoch && prop->generation==generation && (uint32_t)prop->entity==identity.entity && !prop->killed &&
-            prop->unit==unit && prop->world==world &&
-            native_identity(identity.entity,identity.resource,identity.network,unit,world,NULL) && unit_from_handle(unit)==object;
+        same=same && prop_pose_current(prop,&identity,object,epoch,generation);
         float actual[3];
-        if (same && entity_position(identity.entity,actual))
-            prop->pose_ready=prop->state!=PROP_LOST && !prop->remote_hold && fabsf(actual[0]-goal[0])<.05f && fabsf(actual[1]-goal[1])<.05f && fabsf(actual[2]-goal[2])<.05f;
+        if (same && entity_position(identity.entity,actual) && prop->state!=PROP_LOST && !prop->remote_hold &&
+            fabsf(actual[0]-goal[0])<.05f && fabsf(actual[1]-goal[1])<.05f && fabsf(actual[2]-goal[2])<.05f) {
+            if (prop->kind==PROP_TOWER && prop->state==PROP_BOUND && prop->initialized) {
+                /* UpdateUnit can rebuild the actor list. Reacquire the single
+                 * keyframed receiver after the root has actually committed. */
+                const uint32_t actor=enable_native_prop_actor(unit,PROP_TOWER);
+                if (prop_pose_current(prop,&identity,object,epoch,generation)) {
+                    prop->initialized=actor!=UINT32_MAX;
+                    prop->pose_ready=prop->initialized && prop->state==PROP_BOUND && !prop->remote_hold;
+                }
+            } else prop->pose_ready=true;
+        }
         native_prop_pose_busy=false;
         /* Consumed even if a callback retired it: the hook must not call the
          * original a second time or dereference the retired object. */

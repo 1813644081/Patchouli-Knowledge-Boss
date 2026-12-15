@@ -6,7 +6,7 @@ static int package_state=HF_PACKAGE_LOADING;
 static HfProjectileSettings projectiles[64];
 static HfDamageInfo damages[1024];
 static HfExplosionSettings explosions[64];
-static unsigned hook_calls,card_requests,spawn_requests;
+static unsigned hook_calls,card_requests,spawn_requests,weather_calls;
 static void log_test(HfMod *m,const char *fmt,...)
 #if PATCHOULI_PLAYER
 {(void)m;(void)fmt;abort(); /* Even a rejected setup must not use the SDK logger. */}
@@ -27,7 +27,12 @@ static uintptr_t component_none(const char *n,uint64_t e,uint32_t *stride){(void
 static uintptr_t mapped_function(HfMod *m,const char *n){(void)m;(void)n;return (uintptr_t)0x12345;}
 static uintptr_t mapped_module(const char *n,size_t *size){(void)n;*size=0x2000000;return 0x10000000;}
 static int matches(uintptr_t a,const char *p){(void)a;(void)p;return 1;}
-static int hook_test(HfMod *m,uintptr_t a,void *detour,void **original){(void)m;(void)detour;++hook_calls;*original=(void *)(a+1);return 0;}
+static int hook_test(HfMod *m,uintptr_t a,void *detour,void **original){(void)m;
+ if (detour==(void *)sky_weather_property) {
+    CHECK(a==0x102dd5e0u && original==(void **)&original_sky_property);
+    CHECK(!weather_calls++ && mission_card_original && assassination_native_spawn_original);
+ } else ++hook_calls;
+ *original=(void *)(a+1);return 0;}
 static int named_hook_test(HfMod *m,const char *name,void *d,void **original,int32_t priority)
 {(void)m;(void)d;(void)original;(void)priority;if(!strcmp(name,"UpdateMissionCardDuration"))++card_requests;else if(!strcmp(name,"SpawnEntity"))++spawn_requests;else CHECK(false);return 0;}
 static void named_originals(void)
@@ -68,7 +73,9 @@ int main(int argc,char **argv)
  poll_runtime_startup(1100);CHECK(!runtime_core_ready && card_requests==1 && spawn_requests==1 && hook_calls==installed);
  mission_card_original=(HfFn_UpdateMissionCardDuration)(uintptr_t)0x33333;
  assassination_native_spawn_original=(HfFn_SpawnEntity)(uintptr_t)0x44444;
- poll_runtime_startup(1600);CHECK(runtime_core_ready && !runtime_projectiles_ready && !encounter_can_begin() && hook_calls==installed && !unhooks);
+ CHECK(!weather_calls && !original_sky_property);
+ poll_runtime_startup(1600);CHECK(weather_calls==1 && (uintptr_t)original_sky_property==0x102dd5e1u);
+ CHECK(runtime_core_ready && !runtime_projectiles_ready && !encounter_can_begin() && hook_calls==installed && !unhooks);
  puts("PASS startup: actual late main/card/spawn hook delivery; no cancellation, duplicate hooks or premature readiness");
  rows();prepare_impact_rounds();CHECK(!impact_rounds_ready && !writes);
  package_state=HF_PACKAGE_RESIDENT;prepare_impact_rounds();CHECK(impact_rounds_ready);
@@ -89,7 +96,7 @@ int main(int argc,char **argv)
  CHECK(projectiles[terrain_probe_bolt].velocity==1500 && projectiles[motion_probe_bolt].velocity==1500);
  saved=writes;poll_runtime_startup(4600);CHECK(writes==saved && hook_calls==installed);
  projectiles_ready(owner,HF_EVENT_PROJECTILES_READY,NULL);CHECK(!runtime_projectiles_ready && !encounter_can_begin());poll_runtime_startup(5200);CHECK(encounter_can_begin());
- CHECK(!aborts && !unhooks);
+ CHECK(!aborts && !unhooks && weather_calls==1);
  puts("PASS startup: projectile-before-entity ordering; pending/read-only identity refusal; resource loading recovery and data reload; all spawn gates remain enforced");
  return 0;
 }

@@ -1,0 +1,31 @@
+{
+  "unit_id": "0229ac315b4a24ef",
+  "actor": "arcane_prop_hit",
+  "shape": "98c1e6ec",
+  "node": "4a182741",
+  "type_before": "5395a0f8",
+  "type_after": "937a5a10",
+  "offset_in_physics": 44932,
+  "baseline_sha256": "fcac86589d1a1288f550712ed88075161224ed07f9ebc7f7cde9c9978ad7e7d6",
+  "physics_sha256": "6bf2997b512966d4032f10e65379b48a62494f4a6c2932d3b93af4e70df3d42c",
+  "radius": 0.8,
+  "segment_length": 1.2,
+  "full_height": 2.8,
+  "center": [
+    0,
+    0,
+    0
+  ],
+  "axis": [
+    0,
+    0,
+    1
+  ],
+  "other_actors": 6,
+  "carrier_resource": "codex/ring_warden/unit/tower_hit",
+  "shared_resource": "codex/ring_warden/unit/arcane_construct_hit",
+  "raw_transform_count": 41,
+  "actor_count": 7,
+  "native_hp": 3000,
+  "respawn_ms": 25000
+}

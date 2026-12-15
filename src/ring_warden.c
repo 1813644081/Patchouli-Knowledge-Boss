@@ -4893,6 +4893,10 @@ static bool finish_runtime_bindings(HfMod *mod)
     install_mission_probe(mod);
 #endif
 #endif
+    /* Optional, build-pinned weather pass. The game-thread refresh also
+     * handles engines that update property buffers without this setter. */
+    if (render_set_property && !original_sky_property)
+        tracked_hook(mod,(uintptr_t)render_set_property,(void *)sky_weather_property,(void **)&original_sky_property);
     runtime_core_ready=true;
     PW_LOG(api, mod,"[INIT] native runtime bindings and deferred hooks ready");
     return true;

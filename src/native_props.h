@@ -78,7 +78,7 @@ static const HfCopy native_prop_copy_fields[]={
 };
 static const HfEntityDef native_construct_definitions[3]={
     {.size=sizeof(HfEntityDef),.name="codex/ring_warden/entity/laser_tower",
-     .base=HF_ENTITY_ELEVATED_OVERSEER,.copy=native_prop_copy_fields,.unit="codex/ring_warden/unit/arcane_construct_hit",
+     .base=HF_ENTITY_ELEVATED_OVERSEER,.copy=native_prop_copy_fields,.unit="codex/ring_warden/unit/tower_hit",
      .set=native_tower_settings,.parts=native_prop_flight_parts,.title="Arcane Laser Tower"},
     {.size=sizeof(HfEntityDef),.name="codex/ring_warden/entity/floating_grimoire",
      .base=HF_ENTITY_ELEVATED_OVERSEER,.copy=native_prop_copy_fields,.unit="codex/ring_warden/unit/arcane_construct_hit",

@@ -19,6 +19,14 @@ static uintptr_t prop33_global(HfMod *mod,const char *name)
 }
 static bool prop33_alternate;
 static unsigned prop33_reactivations;
+static uint32_t tower_handle=79;
+static bool tower_armed;
+static int tower_unexpected_bulk_query(uint32_t unit,uint32_t mask,uint8_t *out)
+{
+    (void)unit;(void)mask;(void)out;
+    assert(!"Tower activation must not toggle every inherited actor");
+    return 0;
+}
 static uint8_t prop33_new_object[0x30];
 static void prop33_teleport(uint32_t unit,int32_t node,const float *goal)
 {
@@ -27,6 +35,7 @@ static void prop33_teleport(uint32_t unit,int32_t node,const float *goal)
 }
 static void prop33_submit(void *world,void *object)
 {
+    if (prop33_expected==PROP_TOWER) tower_armed=false; /* Native pose refreshed the actor list. */
     if (object==prop33_new_object) {assert(world==fixture_mission && prop33_alternate);memcpy(prop_actual,prop_pending,12);return;}
     prop_update(world,object);
 }
@@ -57,10 +66,16 @@ static uint32_t prop33_actor(uint32_t unit,uint32_t name,uint32_t *index)
 {
     assert((unit==123 || (unit==124 && prop33_alternate)) && name==native_construct_actor_names[prop33_expected] && !index);
     if (unit==124) ++prop33_reactivations;
-    return 79;
+    return prop33_expected==PROP_TOWER ? tower_handle : 79;
 }
 static void prop33_enable(const uint32_t *handles,uint32_t count,int enabled)
-{assert(*handles==79 && count==1 && enabled==1);}
+{
+    assert(count==1 && enabled==1);
+    if (prop33_expected==PROP_TOWER) {
+        assert(*handles==tower_handle && *handles && *handles!=UINT32_MAX);
+        tower_armed=true;
+    } else assert(*handles==79);
+}
 static int prop33_publish(HfMod *mod,uint64_t key,const void *data,uint32_t bytes)
 {
     (void)mod;
@@ -125,15 +140,35 @@ static void test_prop33_host(unsigned kind)
     assert(prop33_sent==1 && prop33_packet.generation==first && prop33_packet.network==prop33_net &&
            prop33_packet.epoch==combat_epoch && prop33_packet.state==PROP_BOUND && prop33_packet.sequence==2);
     const unsigned writes_before=writes;
+    if (kind==PROP_TOWER) {
+        assert(total==3000 && tower_respawn_ms==25000 && tower_armed);
+        unit_physics_handles=tower_unexpected_bulk_query;
+        for (unsigned j=0;j<2;++j) {
+            tower_handle=j ? UINT32_MAX : 0;
+            tick_native_props(++n);
+            assert(!tower_armed && !p->initialized && !prop_can_emit(p) && !p->visual);
+            tick_native_props(++n);
+            assert(!prop_can_emit(p) && p->generation==first && p->entity==42);
+            tower_handle=107+j;
+            tick_native_props(++n);
+            assert(tower_armed && prop_can_emit(p) && p->health==total-63 && p->generation==first);
+        }
+    }
     /* Real callbacks once a simulated second for 10 minutes. */
     for (unsigned j=0;j<600;++j) {
         n+=1000;
         remove_entity_unless_boss(fixture_manager_object,42);budget_despawn(prop33_budget,0);
+        if (kind==PROP_TOWER) tower_handle=200+j;
         prop_actual[2]-=3;tick_native_props(n);
+        if (kind==PROP_TOWER) assert(tower_armed);
         assert(!prop33_removed && !prop33_budgeted && prop_can_emit(p) && p->health==total-63 &&
             p->generation==first && !memcmp(p->goal,prop_actual,12));
     }
     assert(writes==writes_before);
+    if (kind==PROP_TOWER) {
+        unit_physics_handles=NULL;
+        puts("PASS tower rearm: 600 post-update handle replacements, no bulk activation, missing handles block emission, recovery preserves generation and HP");
+    }
     remove_entity_unless_boss(fixture_manager_object,87);budget_despawn(prop33_budget,2);
     assert(prop33_removed==1 && prop33_budgeted==1);
     prop33_state_value=HF_STATE_PREPARE_MISSION;assert(!guard_prop_removal(42,false));prop33_state_value=HF_STATE_MISSION;
@@ -157,7 +192,7 @@ static void test_prop33_host(unsigned kind)
     prop33_alternate=true;prop33_reactivations=0;memcpy(fixture_descriptor+12,&(uint32_t){124},4);
     tick_native_props(++n);assert(p->unit==123 && !prop_can_emit(p));
     prop33_have_object=false;tick_native_props(++n);
-    assert(prop_can_emit(p) && p->unit==124 && p->object==prop33_new_object && prop33_reactivations==1);
+    assert(prop_can_emit(p) && p->unit==124 && p->object==prop33_new_object && prop33_reactivations==(kind==PROP_TOWER ? 2u : 1u));
     prop33_alternate=false;prop33_have_object=true;memcpy(fixture_descriptor+12,&(uint32_t){123},4);
     tick_native_props(++n);assert(prop_can_emit(p) && p->unit==123 && p->generation==first);
     prop33_have_desc=false;tick_native_props(++n);
@@ -224,21 +259,38 @@ static const float *prop33_node(uint32_t unit,int32_t node)
     if (unit==124) {assert(prop33_alternate && !node);return prop_actual;}
     return prop_node(unit,node);
 }
-static void test_prop33_remote(void)
+static uint32_t prop33_remote_share(HfMod *mod,uint64_t key,void *out,uint32_t size)
+{
+    (void)mod;
+    if (key!=encounter_row_key(prop_slot_key+prop_remote_packet.slot) || size!=sizeof prop_remote_packet) return 0;
+    memcpy(out,&prop_remote_packet,size);return size;
+}
+static void test_prop33_remote(unsigned kind)
 {
     HfApi net=*api;const HfApi *saved=api;api=&net;
-    net.is_authority=prop_remote_authority;net.share_get=prop_remote_share;
+    const unsigned slot=kind==PROP_TOWER ? 0u : 3u;
+    const int32_t hp=prop_limit(kind)-60;
+    net.is_authority=prop_remote_authority;net.share_get=prop33_remote_share;
     memset(fixture_mission+0x14,0,4);
-    prop33_expected=PROP_BOOK;prop33_have_net=false;prop33_have_desc=prop33_have_object=true;
+    prop33_expected=kind;prop33_have_net=false;prop33_have_desc=prop33_have_object=true;
+    memcpy(fixture_descriptor,&native_prop_resources[kind],8);
     prop33_net=88;memcpy(fixture_descriptor+16,&prop33_net,4);
-    prop33_values(190,250,0);
+    prop33_values(hp,prop_limit(kind),0);
     prop_remote_packet=(ConstructPacket){.version=PROP_WIRE_VERSION,.generation=41,.sequence=9,.network=88,
-        .kind=PROP_BOOK,.slot=3,.state=PROP_BOUND,.epoch=combat_epoch,.origin={9,2,7}};
-    ULONGLONG n=900000;NativeProp *p=&native_props[3];
+        .kind=kind,.slot=slot,.state=PROP_BOUND,.epoch=combat_epoch,.origin={9,2,7}};
+    /* receive_prop polls all slots. Keep time monotonic across both sequences. */
+    ULONGLONG n=kind==PROP_TOWER ? 900000u : 1000000u;NativeProp *p=&native_props[slot];
     const unsigned before=writes;
     sync_constructs(n);assert(!p->entity);
     n+=18000;prop33_have_net=true;sync_constructs(n);tick_native_props(n);
-    assert(p->remote && p->generation==41 && p->entity==42 && prop_can_emit(p) && p->health==190);
+    assert(p->remote && p->generation==41 && p->entity==42 && prop_can_emit(p) && p->health==hp);
+    if (kind==PROP_TOWER) {
+        assert(tower_armed);
+        tower_handle=0;tick_native_props(++n);
+        assert(!prop_can_emit(p) && !p->initialized && !p->visual && !tower_armed);
+        tower_handle=1004;tick_native_props(++n);
+        assert(prop_can_emit(p) && tower_armed && p->generation==41 && p->health==hp);
+    }
     prop_remote_packet.origin[2]=55;
     sync_constructs(n+=100);assert(p->goal[2]==7);
     --prop_remote_packet.epoch;prop_remote_packet.sequence=12;sync_constructs(n+=100);assert(p->goal[2]==7);
@@ -263,7 +315,9 @@ static void test_prop33_remote(void)
     prop_remote_packet.generation=43;prop_remote_packet.sequence=1;
     sync_constructs(n+=100);tick_native_props(n);assert(p->generation==43 && prop_can_emit(p));
     assert(before==writes);
-    retire_native_prop(3,false);forget_construct_binding(3);api=saved;
+    retire_native_prop(slot,false);forget_construct_binding(slot);api=saved;
+    if (kind==PROP_TOWER)
+        puts("PASS remote tower: late spawn, lost actor, rebind, stale packet, ended generation, no client Health writes");
 }
 #if !PATCHOULI_PLAYER
 static HfRef prop33_infantry_model(uint32_t unit)
@@ -293,7 +347,7 @@ static void test_prop33(void)
     last_spell=(LastSpell){0};remote_finale_stage=0;
     memset(native_props,0,sizeof native_props);memset(construct_network,0,sizeof construct_network);
     memset(prop_wire,0,sizeof prop_wire);
-    test_prop33_host(PROP_TOWER);test_prop33_host(PROP_BOOK);test_prop33_remote();
+    test_prop33_host(PROP_TOWER);test_prop33_host(PROP_BOOK);test_prop33_remote(PROP_TOWER);test_prop33_remote(PROP_BOOK);
 #if !PATCHOULI_PLAYER
     const HfRef unrelated=0xFFAA;
     memcpy(fixture_descriptor,&unrelated,8);unit_resource_name=prop33_infantry_model;

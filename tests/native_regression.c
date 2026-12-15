@@ -131,10 +131,12 @@ static void *fixture_private_record(HfMod *mod,HfRef resource,const char *name,u
     }
     return NULL;
 }
-static bool fixture_bad_zone;
+static bool fixture_bad_zone,fixture_missing_tower_shape;
 #include "zone_directory.h"
 static void *fixture_zone(uint64_t unused,void *record,uint32_t node)
 {
+    if (fixture_missing_tower_shape && record==fixture_health[3] && node==0x98c1e6ecu)
+        return (uint8_t *)record+0x40;
     return (uint8_t *)lookup_directory(record,node)+(fixture_bad_zone ? 1u : 0u);
 }
 static void reset_fixture_health(void)
@@ -188,7 +190,31 @@ static void test_private_records(HfApi *mock)
     assert(!runtime_records_ready);fixture_reject_writes=false;
     fixture_bad_zone=true;prepare_combat_records(owner,HF_EVENT_ENTITIES_READY,NULL);
     assert(!runtime_records_ready);fixture_bad_zone=false;
+    reset_fixture_health();fixture_missing_tower_shape=true;
+    prepare_combat_records(owner,HF_EVENT_ENTITIES_READY,NULL);
+    assert(!runtime_records_ready);fixture_missing_tower_shape=false;
     reset_fixture_health();prepare_combat_records(owner,HF_EVENT_ENTITIES_READY,NULL);assert(runtime_records_ready);
+    assert(!strcmp(native_construct_definitions[PROP_TOWER].unit,"codex/ring_warden/unit/tower_hit"));
+    for (unsigned i=PROP_BOOK;i<=PROP_STONE;++i)
+        assert(!strcmp(native_construct_definitions[i].unit,"codex/ring_warden/unit/arcane_construct_hit"));
+    assert(native_construct_actor_names[PROP_TOWER]==0x98c1e6ecu);
+    assert(native_construct_actor_names[PROP_BOOK]==0xf3d072eau && native_construct_actor_names[PROP_STONE]==0x2f01ee0du);
+    const uintptr_t first=zone_address(fixture_health[3],0);
+    assert((uintptr_t)lookup_directory(fixture_health[3],0x4a182741u)==first);
+    assert((uintptr_t)lookup_directory(fixture_health[3],0x98c1e6ecu)==first);
+    assert((uintptr_t)lookup_directory(fixture_health[3],0xa7deecb5u)==(uintptr_t)fixture_health[3]+0x40);
+    for (unsigned i=2;i<=4;i+=2)
+        assert((uintptr_t)lookup_directory(fixture_health[i],0x98c1e6ecu)==(uintptr_t)fixture_health[i]+0x40);
+    assert(record_bytes_match(first+0xd8,&(uint32_t){0},4) && record_bytes_match(first+0xf8,&(float){1.0f},4));
+    /* Simulate a donor that already supplied an initial ID. Keep that ID
+     * while replacing the hit keys, even across an entity data reload. */
+    body_directory(fixture_health[3]);
+    prepare_combat_records(owner,HF_EVENT_ENTITIES_READY,NULL);assert(runtime_records_ready);
+    assert(record_bytes_match(first+0x60,&(uint32_t){0x8c5570c9u},4));
+    assert((uintptr_t)lookup_directory(fixture_health[3],0x98c1e6ecu)==first);
+    assert((uintptr_t)lookup_directory(fixture_health[3],0x4a182741u)==first);
+    assert((uintptr_t)lookup_directory(fixture_health[3],0x8c5570c9u)==(uintptr_t)fixture_health[3]+0x40);
+    puts("PASS tower Health: dedicated carrier, root + capsule resolve to one native row, full share, zero armor, missing shape refused, book and stone isolated");
     for (unsigned i=0;i<2;++i) {
         assert(fixture_health[i]->armor==ARMOR_HEAD);
         const uintptr_t circle=(uintptr_t)fixture_health[i]+HEALTH_ZONE_FIRST+27u*HEALTH_ZONE_STRIDE;

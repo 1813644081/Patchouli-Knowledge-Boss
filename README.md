@@ -1,10 +1,10 @@
 # Patchouli Knowledge Boss
 
-《绝地潜兵 2》帕秋莉·诺蕾姬独立 Boss 模组的运行源码与素材工程。当前主分支对应 **0.8.11-rc.38 新模型玩家版 Model.7**，适用于 Windows x64、HellForge 0.5.0-beta、SDK 20、游戏 Build 25480438，使用 C23。
+《绝地潜兵 2》帕秋莉·诺蕾姬独立 Boss 模组的运行源码与素材工程。当前主分支对应 **0.8.11-rc.38 新模型玩家版 Model.8**，适用于 Windows x64、HellForge 0.5.0-beta、SDK 20、游戏 Build 25480438，使用 C23。
 
-[下载 Model.7 玩家版](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/v0.8.11-rc.38/Patchouli-Knowledge-Boss-0.8.11-rc.38-Model.7-Player.zip) · [所有 rc.38 安装包](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/tag/v0.8.11-rc.38) · [玩家安装说明](player/README.zh-CN.md) · [变更与测试](docs/PLAYER_RC38.md)
+[下载 Model.8 玩家版](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/v0.8.11-rc.38/Patchouli-Knowledge-Boss-0.8.11-rc.38-Model.8-Player.zip) · [所有 rc.38 安装包](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/tag/v0.8.11-rc.38) · [玩家安装说明](player/README.zh-CN.md) · [变更与测试](docs/PLAYER_RC38.md)
 
-**已知问题**　Model.7 的紫色天空在实测中出现持续闪烁。有光敏风险或遇到闪烁时请退出游戏，停用 Model.7，可改用同一 Release 下的原版玩家包。不同包共用同一模组 ID，请只启用一份。
+**Model.8 待实测**　此次修正天空持续闪烁和金色水晶炮台中心无法命中的问题。离线回放及安装包独立还原已通过，单人画面、实际命中和联机仍需游戏验证。若出现连续闪烁，请立即退出并停用该版本。Model.7 已有闪烁反馈，回退可使用原 rc.38 玩家版。
 
 新模型版调整了帕秋莉的角色骨架、受击体、悬浮姿势和退场效果。决死轰炸间隔为 1.05 秒。星图与部署地图继续使用自定义宝石。单人历史记录和旧版界面改动见下方文档。
 

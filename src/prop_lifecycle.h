@@ -313,14 +313,21 @@ static void tick_native_props(ULONGLONG now)
         } else if (p->remote && !ready && p->state==PROP_LOST) p->state=PROP_PENDING;
         if (!prop_same(p,entity,generation)) continue;
         native_prop_pose(id.unit,id.world,p->object);
+        if (!prop_same(p,entity,generation)) continue;
+        /* Do not expose a tower, including on a client, until its local
+         * receiver exists. Retry on the same life without refilling HP. */
+        if (p->kind==PROP_TOWER && !p->initialized) {
+            if (p->visual) detach_prop_graphic(i);
+            continue;
+        }
         float point[3];
-        if (!prop_same(p,entity,generation) || !p->pose_ready || !entity_position(entity,point)) continue;
+        if (!p->pose_ready || !entity_position(entity,point)) continue;
 #if !PATCHOULI_PLAYER
         if (log_props) PW_LOG(api, owner,"[PROP-POSE] slot=%u entity=%08x unit=%08x goal=%.2f,%.2f,%.2f actual=%.2f,%.2f,%.2f",
             i,entity,id.unit,p->goal[0],p->goal[1],p->goal[2],point[0],point[1],point[2]);
 #endif
         const HfRef graphic=p->kind==PROP_TOWER ? small_stone_visuals[METAL] : grimoire_resource;
-        if (!p->visual && (ready || p->remote)) {
+        if (!p->visual && (ready || (p->remote && p->kind!=PROP_TOWER))) {
             const uint32_t visual=ground_visual(graphic,point,p->kind==PROP_TOWER ? tower_visual_scale : 1.8f,true);
             if (!prop_same(p,entity,generation)) {remove_visual_unit(visual,graphic);continue;}
             p->visual=visual;

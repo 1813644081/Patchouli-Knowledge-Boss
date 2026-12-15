@@ -40,12 +40,14 @@ typedef struct {
     unsigned mode;
     RenderProperty base,last,from,attempt;
 } SkyField;
-typedef struct {RenderIdentity identity;SkyField field[SKY_FIELDS];bool used;unsigned profile;} SkySlot;
+typedef struct {RenderIdentity identity;SkyField field[SKY_FIELDS];bool used;unsigned profile,armed;} SkySlot;
+_Static_assert(SKY_FIELDS<=32,"sky field mask");
 static struct {
     SkySlot slots[SKY_SLOTS];
     void *world,*manager;
     ULONGLONG next,transition,rediscover;
     unsigned mode,cursor,count;
+    float blend;
 #if !PATCHOULI_PLAYER
     bool logged,missing_logged,restore_warned;
 #endif
@@ -116,6 +118,8 @@ static bool sky_read_field(const SkySlot *slot,unsigned f,RenderProperty *value)
     return render_read_property(&slot->identity,sky_specs[f].key,value) &&
            value->kind==(channels==1 ? 2u : 4u) && value->count==channels;
 }
+#include "sky_weather.h"
+
 /* A setter may have succeeded even if its immediate readback failed. Resolve
  * that case before treating the next observed color as a weather change. */
 static void sky_observe(SkyField *field,const RenderProperty *current)
@@ -145,6 +149,7 @@ static bool sky_release_field(SkySlot *slot,unsigned f)
 }
 static bool sky_release_slot(SkySlot *slot)
 {
+    slot->armed=0;
     bool ok=true;
     /* On shutdown reduce the overlay strength before restoring its colors. */
     for (unsigned n=SKY_FIELDS;n>0;--n)
@@ -153,6 +158,7 @@ static bool sky_release_slot(SkySlot *slot)
 }
 static void reset_encounter_sky(void)
 {
+    sky_suspend_weather();
     sky.mode=SKY_RESTORE;
     bool pending=false;
     for (unsigned i=0;i<SKY_SLOTS;++i) if (sky.slots[i].used) {
@@ -214,17 +220,31 @@ static bool sky_apply_field(SkySlot *slot,unsigned f,const RenderProperty *curre
 {
     SkyField *field=&slot->field[f];
     sky_observe(field,current);
-    if (!field->owned) field->base=field->from=*current;
-    if (field->mode!=sky.mode) {field->mode=sky.mode;field->from=*current;}
-    RenderProperty wanted=sky_target(&field->base,f,sky.mode);
-    if (blend<1.0f) for (unsigned c=0;c<wanted.count;++c)
-        wanted.values[c]=field->from.values[c]+(wanted.values[c]-field->from.values[c])*blend;
-    if (render_property_equal(&wanted,current)) return true;
+    if (!field->owned) field->base=*current;
+    if (f>=SKY_COVERAGE && f<=SKY_WIND && sky.mode==SKY_PURPLE &&
+        (!field->mode || (field->mode!=SKY_METEOR && !field->owned && blend>=1.0f))) {
+        /* Ordinary weather owns cloud motion outside the meteor transition. */
+        *field=(SkyField){0};
+        return true;
+    }
+    if (field->mode!=sky.mode) {
+        /* A weather pass can replace current just before a phase switch. */
+        field->from=field->last.kind==current->kind && field->last.count==current->count ? field->last : *current;
+        field->mode=sky.mode;
+    }
+    RenderProperty wanted=sky_blended(field,&field->base,f,blend);
+    const bool changed=!render_property_equal(&wanted,&field->base);
+    if (render_property_equal(&wanted,current)) {
+        if (changed) slot->armed|=1u<<f;
+        field->last=wanted;
+        return true;
+    }
     if (!render_write_property(&slot->identity,sky_specs[f].key,&wanted)) {
         field->attempt=wanted;field->unconfirmed=true;
         return false;
     }
-    field->owned=!render_property_equal(&wanted,&field->base);
+    field->owned=changed;
+    if (changed) slot->armed|=1u<<f;
     field->last=wanted;
     return true;
 }
@@ -256,6 +276,7 @@ static void sky_apply_scene(float blend)
     for (unsigned i=0;i<SKY_SLOTS;++i) {
         SkySlot *slot=&sky.slots[i];
         unsigned profile;
+        slot->armed=0;
         if (!slot->used || !sky_read_profile(&slot->identity,&profile) || profile!=slot->profile) continue;
         if (profile==SKY_ATMOSPHERE) {
             RenderProperty enabled;
@@ -285,6 +306,7 @@ static void sky_apply_scene(float blend)
 }
 static void update_encounter_sky(void *world,unsigned mode,ULONGLONG now)
 {
+    sky_suspend_weather();
     if (mode!=SKY_PURPLE && mode!=SKY_METEOR) {reset_encounter_sky();return;}
     if (sky.world && (sky.world!=world || sky.mode==SKY_RESTORE)) {
         reset_encounter_sky();if (sky.world) return;
@@ -292,8 +314,6 @@ static void update_encounter_sky(void *world,unsigned mode,ULONGLONG now)
     if (!render_set_property || !visual_world_active(world)) return;
     sky.world=world;
     if (mode!=sky.mode) {sky.mode=mode;sky.transition=now;sky.next=0;}
-    if (now<sky.next) return;
-    sky.next=now+100u;
     void *manager=NULL;uint32_t count=0;
     if (!render_manager(world,&manager,&count)) {
 #if !PATCHOULI_PLAYER
@@ -302,9 +322,17 @@ static void update_encounter_sky(void *world,unsigned mode,ULONGLONG now)
 #endif
         return;
     }
-    sky_discover(manager,count,now);
+    /* Discovery can be throttled. Color updates must follow every game
+     * frame, including weather changes that bypass the property setter. */
+    if (now>=sky.next || manager!=sky.manager || count!=sky.count) {
+        sky_discover(manager,count,now);
+        sky.next=now+100u;
+    }
     const float t=clampf((float)(now-sky.transition)/(float)SKY_FADE_MS,0,1);
-    sky_apply_scene(t*t*(3.0f-2.0f*t));
+    sky.blend=t*t*(3.0f-2.0f*t);
+    sky_apply_scene(sky.blend);
+    if (original_sky_property && sky.world==world && sky.mode==mode)
+        InterlockedExchange(&sky_update_thread,(LONG)GetCurrentThreadId());
 #if !PATCHOULI_PLAYER
     if (!sky.logged && sky_owned_fields()) {
         PW_LOG(api,owner,"[SKY] native sky fields verified by readback: %u (visual acceptance pending)",sky_owned_fields());

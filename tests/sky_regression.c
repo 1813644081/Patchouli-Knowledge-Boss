@@ -83,6 +83,7 @@ static void check_clouds(void)
     }
 }
 static void scene_tests(void);
+static void weather_frame_tests(void);
 static uint64_t test_resource_hash(const char *s)
 {return !strcmp(s,"content/art_shared/textures/noise_ion2") ? UINT64_C(0x2574e7817702f77c) : 0;}
 int main(void)
@@ -115,7 +116,7 @@ int main(void)
     original_buffer(buffers[1],sky_atmosphere_mapping);p=property(1);p.values[0]=NAN;assert(!render_write_property(&id,sky_specs[1].key,&p));
     p=property(1);p.values[0]=.2f;drop_write=true;assert(!render_write_property(&id,sky_specs[1].key,&p));drop_write=false;
     NativeRenderSet missing=NULL;memcpy(table+0x28,&missing,8);before=calls;update_encounter_sky(world,SKY_PURPLE,12000);assert(calls==before);
-    memcpy(table+0x28,&render_set_property,8);reset_encounter_sky();check_clouds();scene_tests();free(world);
+    memcpy(table+0x28,&render_set_property,8);reset_encounter_sky();check_clouds();scene_tests();weather_frame_tests();free(world);
     puts("PASS: production native property parser/types/bounds/identity/backend/writeback; exact atmosphere/cloud color/coverage/edge/speed fields; purple/meteor continuous transition; weather rebase/conditional restore/retry; reused slot/retired world; unrelated post effects untouched");
     return 0;
 }
@@ -326,4 +327,146 @@ static void scene_tests(void)
     if(full_capture) puts("PASS skybox gradient + current mission 84 components / 1290 properties; 11 purple, 15 meteor; all remaining bytes identical");
     else puts("PASS standalone sky fixture; 11 purple, 15 meteor; all remaining bytes identical");
     puts("PASS skybox disabled/missing profile, fallback, malformed field, partial setter, interrupted readback, restoration retry, delayed load, reuse, weather, 20 restarts");
+}
+
+/* Reproduce the weather cadence independently of any private capture. */
+static const unsigned weather_keys[]={SKY_AIR_LIGHT,SKY_HIGH_LIGHT,SKY_VISTA,SKY_CLOUD_COLOR,SKY_RAYLEIGH,SKY_MIE,SKY_SATURATION};
+static const unsigned weather_profiles[]={55,55,72,74,80,80,80};
+enum { WEATHER_FIELDS=sizeof weather_keys/sizeof *weather_keys };
+static void weather_event(unsigned j,const float *v,bool direct)
+{
+    const unsigned f=weather_keys[j],slot=weather_profiles[j],n=sky_specs[f].channels;
+    if(direct) {
+        memcpy(field_data(slot,sky_specs[f].key),v,n*sizeof(float));
+        return;
+    }
+    NativeRenderVariant incoming={.kind=n>1?4u:2u,.count=n};
+    if(n==1)incoming.value.number=v[0];else incoming.value.array=v;
+    NativeRenderVariant before=incoming;unsigned prev=calls;
+    render_set_property(manager,slot,sky_specs[f].key,&incoming);
+    assert(calls==prev+1 && !memcmp(&before,&incoming,sizeof before));
+}
+static void weather_frame(const float *data,bool direct)
+{
+    float copy[19];memcpy(copy,data,sizeof copy);
+    for(unsigned j=0;j<WEATHER_FIELDS;++j) weather_event(j,copy+j*3,direct);
+    assert(!memcmp(copy,data,sizeof copy));
+}
+static void verify_weather_frame(const float *data,unsigned mode)
+{
+    for(unsigned j=0;j<WEATHER_FIELDS;++j) {
+        const unsigned f=weather_keys[j],slot=weather_profiles[j],n=sky_specs[f].channels;
+        RenderProperty base={.kind=n>1?4u:2u,.count=n};
+        memcpy(base.values,data+j*3,n*4);
+        RenderProperty expected=mode==SKY_NORMAL?base:sky_target(&base,f,mode);
+        RenderProperty actual=sample(slot,f);
+        assert(render_property_equal(&actual,&expected));
+    }
+}
+static void start_weather(ULONGLONG now,const float *raw)
+{
+    /* The live mission reporting flicker had no optional skybox effect. */
+    put32(manager+0xb8,84);
+    weather_frame(raw,true);begin_scene(now);
+    verify_weather_frame(raw,SKY_PURPLE);
+}
+static void stop_weather(ULONGLONG now,const float *raw)
+{
+    tick_encounter_sky(HF_STATE_PREPARE_MISSION,now);
+    assert(!sky.world && !sky_update_thread);
+    verify_weather_frame(raw,SKY_NORMAL);
+    put32(manager+0xb8,SCENE_SLOTS);
+    for(unsigned j=0;j<WEATHER_FIELDS;++j) {
+        const unsigned slot=weather_profiles[j];
+        memcpy(scene[slot],original[slot],SCENE_BYTES);
+    }
+    restored();
+}
+static void weather_frame_tests(void)
+{
+    original_sky_property=setter;
+    render_set_property=sky_weather_property;
+    memcpy(table+0x28,&render_set_property,8);
+    float raw[19]={25.97f,8.876f,.85f,25.97f,8.876f,.85f,1,1,1,.270665f,.229143f,.219915f,
+                   1.33f,.65f,.44f,1,1,1,1.4f};
+    const unsigned fps[]={30,60,120,144};
+    ULONGLONG start=100000;
+    unsigned frames=0;
+    for(unsigned k=0;k<sizeof fps/sizeof *fps;++k) {
+        start_weather(start,raw);
+        for(unsigned n=1;n<=fps[k]*8;++n) {
+            const ULONGLONG now=start+SKY_FADE_MS+n*1000u/fps[k];
+            /* Direct buffer update before the tick, setter calls before or
+             * after it, and a weather resend during the same millisecond. */
+            raw[0]=25.97f+.0001f*n;raw[3]=raw[0];raw[9]=.24f+.00003f*n;
+            if(n%3!=2)weather_frame(raw,n%3==0);
+            tick_encounter_sky(HF_STATE_MISSION,now);
+            weather_frame(raw,false);
+            verify_weather_frame(raw,SKY_PURPLE);
+            if(n%9==0) {weather_frame(raw,false);verify_weather_frame(raw,SKY_PURPLE);}
+            ++frames;
+        }
+        /* A weather write after the final tick must survive teardown. */
+        raw[12]+=.01f;weather_frame(raw,false);stop_weather(start+9201,raw);
+        start+=11000;
+    }
+    assert(frames==2832);
+    /* A branch writing buffers directly must be stable without the optional
+     * native interception, including sub-100 ms updates. */
+    original_sky_property=NULL;render_set_property=setter;memcpy(table+0x28,&render_set_property,8);
+    start_weather(start,raw);
+    for(unsigned i=1;i<=300;++i) {
+        weather_frame(raw,true);tick_encounter_sky(HF_STATE_MISSION,start+SKY_FADE_MS+i*7u);
+        verify_weather_frame(raw,SKY_PURPLE);
+    }
+    stop_weather(start+3400,raw);start+=5000;
+    original_sky_property=setter;render_set_property=sky_weather_property;memcpy(table+0x28,&render_set_property,8);
+    start_weather(start,raw);
+    boss.phase=3;familiar_defeated=false;
+    tick_encounter_sky(HF_STATE_MISSION,start+1300);
+    float previous=sample(80,SKY_RAYLEIGH).values[2];
+    for(unsigned i=1;i<=120;++i) {
+        weather_frame(raw,false);tick_encounter_sky(HF_STATE_MISSION,start+1300+i*10);
+        weather_frame(raw,false);
+        float value=sample(80,SKY_RAYLEIGH).values[2];
+        assert(value<=previous+.00001f);previous=value;
+    }
+    verify_weather_frame(raw,SKY_METEOR);
+    familiar_defeated=true;tick_encounter_sky(HF_STATE_MISSION,start+2600);
+    for(unsigned i=1;i<=120;++i) {
+        weather_frame(raw,false);tick_encounter_sky(HF_STATE_MISSION,start+2600+i*10);
+        weather_frame(raw,false);
+        float value=sample(80,SKY_RAYLEIGH).values[2];
+        assert(value>=previous-.00001f);previous=value;
+    }
+    verify_weather_frame(raw,SKY_PURPLE);boss.phase=1;
+    /* An identical key in a different component cannot acquire the tint. */
+    ++entities[80];weather_event(4,raw+12,false);
+    assert(!memcmp(field_data(80,sky_specs[SKY_RAYLEIGH].key),raw+12,12));--entities[80];
+    uint8_t *path=field_data(80,0x8e63db56u);
+    path[0]^=1;weather_event(4,raw+12,false);
+    assert(!memcmp(field_data(80,sky_specs[SKY_RAYLEIGH].key),raw+12,12));path[0]^=1;
+    sky_dispatching=true;weather_frame(raw,false);verify_weather_frame(raw,SKY_NORMAL);sky_dispatching=false;
+    tick_encounter_sky(HF_STATE_MISSION,start+3810);verify_weather_frame(raw,SKY_PURPLE);
+    stop_weather(start+3811,raw);start+=5000;
+    const wchar_t *trace_path=_wgetenv(L"PATCHOULI_SKY_WEATHER");
+    if(trace_path && *trace_path) {
+        FILE *file=_wfopen(trace_path,L"rb");assert(file);
+        unsigned count=0;uint32_t tick_ms=0;
+        while(fread(&tick_ms,sizeof tick_ms,1,file)==1) {
+            assert(fread(raw,sizeof raw,1,file)==1);
+            if(!count)start_weather(start,raw);
+            for(unsigned j=0;j<WEATHER_FIELDS;++j)weather_event(j,raw+j*3,false);
+            verify_weather_frame(raw,SKY_PURPLE);
+            tick_encounter_sky(HF_STATE_MISSION,start+SKY_FADE_MS+tick_ms);
+            verify_weather_frame(raw,SKY_PURPLE);
+            weather_frame(raw,false);verify_weather_frame(raw,SKY_PURPLE);
+            ++count;
+        }
+        assert(feof(file) && count==620);fclose(file);
+        stop_weather(start+SKY_FADE_MS+tick_ms+1,raw);
+        puts("PASS 620 sampled timepoints with weather resubmitted before and after tick; 0 untinted frames");
+    }
+    original_sky_property=NULL;render_set_property=setter;memcpy(table+0x28,&render_set_property,8);
+    puts("PASS per-frame weather: 2832 frames at 30/60/120/144 FPS, 300 direct updates, phase transitions, reuse, reentry and latest-color restore");
 }

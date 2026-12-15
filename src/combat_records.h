@@ -46,20 +46,33 @@ static bool set_health_armor(HfHealth *health,uint32_t body,uint32_t head,const 
     return true;
 }
 #include "seal_health.h"
-static bool configure_prop_health(HfHealth *health)
+static bool configure_prop_health(HfHealth *health,bool tower)
 {
-    if (!health) return false;
+    if (!health || (tower && !zone_of_node)) return false;
     const uint32_t root=UINT32_C(0x4A182741);
     for (unsigned i=0;i<HEALTH_ZONE_COUNT;++i) {
         uint8_t zone[HEALTH_ZONE_STRIDE];
         const uintptr_t at=(uintptr_t)health+HEALTH_ZONE_FIRST+i*HEALTH_ZONE_STRIDE;
         if (api->read(at,zone,sizeof zone)) return false;
-        memset(zone+0x1C8,0,24*sizeof(uint32_t));
-        if (!i) memcpy(zone+0x1C8,&root,4);
+        memset(zone+SEAL_NODES,0,SEAL_KEYS*sizeof(uint32_t));
+        if (!i) {
+            memcpy(zone+SEAL_NODES,&root,4);
+            if (tower) {
+                /* One Health row for the carrier root and its named capsule.
+                 * A zero row ID terminates the native lookup before its keys. */
+                if (!seal_word(zone,SEAL_ID)) memcpy(zone+SEAL_ID,&root,4);
+                memcpy(zone+SEAL_NODES+4,&native_construct_actor_names[PROP_TOWER],4);
+            }
+        }
         const int32_t hp=INT32_MAX;const float ratio=1.0f;
         memcpy(zone+0xE8,&hp,4);memcpy(zone+0xF8,&ratio,4);
         zone[0xF3]=zone[0xF4]=zone[0x154]=0;
         if (!record_write_verified(at,zone,sizeof zone)) return false;
+    }
+    if (tower) {
+        const uintptr_t first=zone_address(health,0);
+        if ((uintptr_t)zone_of_node(0,health,root)!=first ||
+            (uintptr_t)zone_of_node(0,health,native_construct_actor_names[PROP_TOWER])!=first) return false;
     }
     return true;
 }
@@ -149,7 +162,7 @@ static void prepare_combat_records(HfMod *mod,HfEvent event,void *user)
                 !set_boss_hit_receivers(health[i],(uintptr_t)donors[0],&receivers[i]) ||
                 !set_health_armor(health[i],ARMOR_TORSO,ARMOR_HEAD,i ? "Koakuma" : "Patchouli") ||
                 !configure_rear_circle(health[i],i==1)) goto write_failed;
-        } else if (!configure_prop_health(health[i]) ||
+        } else if (!configure_prop_health(health[i],required[i]==native_prop_resources[PROP_TOWER]) ||
             !set_health_armor(health[i],i==2 ? ARMOR_SMALL_STONE : 0,0,"construct")) goto write_failed;
     }
     runtime_records_ready=true;
