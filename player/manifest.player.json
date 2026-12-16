@@ -1,9 +1,9 @@
 {
   "format": 1,
   "id": "codex.illuminate-ring-warden",
-  "name": "帕秋莉·诺蕾姬 / Patchouli Knowledge 原生阶段警报测试 2",
-  "version": "1.1.0-phase.2",
-  "description": "转阶段和决死均使用原生斜纹警报。Phase 2、Phase 3、Phase 4 从转阶段起生效 20 秒，过期不补发。Last Spell 保留至帕秋莉死亡。",
+  "name": "帕秋莉·诺蕾姬 / Patchouli Knowledge",
+  "version": "1.1.1",
+  "description": "为boss阶段转换和终符加入了游戏原生信息提示",
   "gameplay": true,
   "code": {
     "dll": "ring_warden.dll",

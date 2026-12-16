@@ -1,10 +1,10 @@
 # 帕秋莉·诺蕾姬　玩家版 1.1.1
 
-本版适用于 Windows 64 位、HellForge 0.5.0-beta、SDK 20 和游戏 Build 25480438。GitHub 的 1.1.1 沿用实测通过的安装包，启动器内仍显示 1.1.0-phase.2。
+本版适用于 Windows 64 位、HellForge 0.5.0-beta、SDK 20 和游戏 Build 25480438。GitHub 和 HellForge 均显示版本 1.1.1。
 
 ## 安装与回退
 
-退出游戏，停用已经安装的帕秋莉版本。将完整的 Patchouli-Knowledge-Boss-1.1.1-Player.zip 导入 HellForge，启用「帕秋莉·诺蕾姬 / Patchouli Knowledge 原生阶段警报测试 2」。本包不需要叠加其他帕秋莉安装包。各版本共用一个模组 ID，联机时全队请使用同一版本。
+退出游戏，停用已经安装的帕秋莉版本。将完整的 Patchouli-Knowledge-Boss-1.1.1-Player.zip 导入 HellForge，启用「帕秋莉·诺蕾姬 / Patchouli Knowledge」。本包不需要叠加其他帕秋莉安装包。各版本共用一个模组 ID，联机时全队请使用同一版本。
 
 需要回退时，退出游戏并停用本版，重新启用 [1.1.0 玩家版](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/tag/1.1.0)。1.1.0 在启动器里显示为 1.0.3-alert.3。
 

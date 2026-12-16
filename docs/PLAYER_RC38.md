@@ -2,11 +2,11 @@
 
 [下载 1.1.1 玩家版](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/1.1.1/Patchouli-Knowledge-Boss-1.1.1-Player.zip) · [回退到 1.1.0](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/1.1.0/Patchouli-Knowledge-Boss-1.1.0-Player.zip) · [历史安装包](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases) · [安装与任务入口](../player/README.zh-CN.md)
 
-GitHub 使用递增的发布版本号。安装后，HellForge 仍会显示对应的内部版本。
+1.1.1 在 GitHub 和 HellForge 使用相同的版本号。旧版的对应关系见下表。
 
 | GitHub 发布版 | HellForge 内部版本 |
 |---|---|
-| 1.1.1 | 1.1.0-phase.2 |
+| 1.1.1 | 1.1.1 |
 | 1.1.0 | 1.0.3-alert.3 |
 | 1.0.3 | Model.10 |
 | 1.0.2 | Model.9 |
