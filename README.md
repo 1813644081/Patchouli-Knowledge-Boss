@@ -1,10 +1,12 @@
 # Patchouli Knowledge Boss
 
-《绝地潜兵 2》帕秋莉·诺蕾姬独立 Boss 模组的运行源码与素材工程。当前主分支对应 **玩家版 1.0.3**，HellForge 内部版本为 Model.10，适用于 Windows x64、HellForge 0.5.0-beta、SDK 20、游戏 Build 25480438，使用 C23。
+《绝地潜兵 2》帕秋莉·诺蕾姬独立 Boss 模组的运行源码与素材工程。当前主分支对应 **玩家版 1.1.0**，适用于 Windows x64、HellForge 0.5.0-beta、SDK 20 和游戏 Build 25480438。
 
-[下载 1.0.3 玩家版](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/v0.8.11-rc.38/Patchouli-Knowledge-Boss-1.0.3-Player.zip) · [所有安装包](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/tag/v0.8.11-rc.38) · [玩家安装说明](player/README.zh-CN.md) · [变更与测试](docs/PLAYER_RC38.md)
+[下载 1.1.0 玩家版](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/1.1.0/Patchouli-Knowledge-Boss-1.1.0-Player.zip) · [所有安装包](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases) · [玩家安装说明](player/README.zh-CN.md) · [变更与测试](docs/PLAYER_RC38.md)
 
-**1.0.3 战斗界面**　移除了帕秋莉、小恶魔的血条和靠近时的「异常能量反应」横幅。生命值、护盾和阶段规则照旧。第三阶段的击杀指引、决死致盲与任务目标仍会显示。三个配置编译通过，13 组玩家版和 5 组开发版离线回归通过。游戏内和联机表现待实测。
+**1.1.0 原生接近警报**　进入帕秋莉 100 米范围后，游戏顶部会通过原版斜纹横幅提示「Unknown Energy Source Detected」。距离超过 115 米时提示收起。帕秋莉和小恶魔仍然没有自定义血条。
+
+原生警报已通过游戏内实测。发布包沿用实测通过的文件，HellForge 中会显示「原生接近警报测试 3」和内部版本号 `1.0.3-alert.3`。已安装这一版本的玩家无需重复导入。
 
 新模型版调整了帕秋莉的角色骨架、受击体、悬浮姿势和退场效果。决死轰炸间隔为 1.05 秒。星图与部署地图继续使用自定义宝石。单人历史记录和旧版界面改动见下方文档。
 
@@ -24,13 +26,13 @@ rc.38 将星图与简报的透明宝石和战斗目标栏的红色蒙版分开�
 
 元素盟友与实验补给背包已完整迁至同级「额外装备」工程，使用独立模组 ID `codex.extra-equipment`。本仓库仅保留 Boss 相关内容。
 
-原生 BeamWeapon 激光替换本轮暂缓，当前保留脉冲弹体激光。新版本的界面、连续重开、地形和 2–4 人联机效果仍需游戏验收。5–8 人属于实验范围，战斗中主机迁移尚不支持。
+原生 BeamWeapon 激光替换本轮暂缓，当前保留脉冲弹体激光。连续重开、复杂地形和 2–4 人联机仍需进一步验证。5–8 人属于实验范围，战斗中主机迁移尚不支持。
 
 ## 目录
 
 | 路径 | 内容 |
 | --- | --- |
-| `src/` | 模组 C 源码、头文件及源码直接嵌入的三份动画数据 |
+| `src/` | 模组 C23 源码、原生横幅所需的 Windows x64 汇编文件、头文件及三份内嵌动画数据 |
 | `assets/characters/` | 当前帕秋莉工程 [patchouli_model5.blend](assets/characters/patchouli_model5.blend) 和历史 `*_rear_circle_rc25.blend` 身体法阵工程 |
 | `assets/characters/source/` | 法阵几何、原生 LOD、碰撞、发光材质与小恶魔退场外观的处理源码 |
 | `assets/materials/` | 法阵身体材质的可维护参数 |
@@ -40,7 +42,7 @@ rc.38 将星图与简报的透明宝石和战斗目标栏的红色蒙版分开�
 | `assets/shaders/` | 巨型法阵 HLSL 源码 |
 | `assets/audio/source/` | 原始 BGM、音效及保留的未引用音频 |
 | `app/sdk/` | 当前代码所需的 HellForge SDK 头文件与着色器接口 |
-| `tests/` | C 回归夹具与测试着色器源码 |
+| `tests/` | C 回归测试、Windows x64 调用约定测试及测试着色器源码 |
 | `docs/TESTING.md` | 用户游戏测试清单 |
 
 仓库用于源码和素材维护。构建、导出、封包脚本、编译器、SDK 示例、批量游戏解包资源、研究报告、日志、缓存和候选安装包均不收录。

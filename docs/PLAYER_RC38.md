@@ -1,15 +1,24 @@
 # 帕秋莉独立 Boss 玩家版
 
-[下载 1.0.3 玩家版](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/v0.8.11-rc.38/Patchouli-Knowledge-Boss-1.0.3-Player.zip) · [回退到 1.0.2](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/v0.8.11-rc.38/Patchouli-Knowledge-Boss-0.8.11-rc.38-Model.9-Player.zip) · [rc.38 全部附件](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/tag/v0.8.11-rc.38) · [安装与任务入口](../player/README.zh-CN.md)
+[下载 1.1.0 玩家版](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/1.1.0/Patchouli-Knowledge-Boss-1.1.0-Player.zip) · [回退到 1.0.3](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/v0.8.11-rc.38/Patchouli-Knowledge-Boss-1.0.3-Player.zip) · [历史安装包](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases) · [安装与任务入口](../player/README.zh-CN.md)
 
 GitHub 使用递增的发布版本号。安装后，HellForge 仍会显示对应的内部版本。
 
 | GitHub 发布版 | HellForge 内部版本 |
 |---|---|
+| 1.1.0 | 1.0.3-alert.3 |
 | 1.0.3 | Model.10 |
 | 1.0.2 | Model.9 |
 | 1.0.1 | Model.8 |
 | 1.0.0 | Model.7 |
+
+## 1.1.0 原生接近警报
+
+每名玩家靠近帕秋莉时，游戏会在原生警报队列中加入「Unknown Energy Source Detected」。首次进入 100 米范围时触发，之后要拉开到 115 米以外才会收起。这样在边界附近走动时，提示不会反复闪动。
+
+警报只提供位置提示，不会触发虫族入侵、地震或天气事件。帕秋莉和小恶魔的自定义血条保持关闭。第三阶段的击杀指引、决死致盲和任务目标照常显示。
+
+本版已通过游戏内接近警报实测。2–4 人联机时各玩家独立进出范围的表现仍待验证。
 
 ## 1.0.3 战斗界面
 

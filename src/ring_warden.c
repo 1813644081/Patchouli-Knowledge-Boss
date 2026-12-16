@@ -661,6 +661,8 @@ static bool writable_record(const void *record,size_t bytes)
     return true;
 }
 
+#include "native_alert_hud.h"
+
 static uintptr_t installed_direct_hooks[64];
 static unsigned installed_direct_hook_count;
 static int tracked_hook(HfMod *mod,uintptr_t target,void *detour,void **original)
@@ -889,6 +891,7 @@ static void release_boss_pose(void)
 
 static void clear_boss(void)
 {
+    pw_reset_alert();
     reset_encounter_sky();
     encounter_over=true;
 #if !PATCHOULI_PLAYER
@@ -1411,7 +1414,11 @@ static void try_monolith_spawn(ULONGLONG now)
 }
 #endif
 
-static void track_local_player(uint32_t entity) {local_player_avatar=entity;}
+static void track_local_player(uint32_t entity)
+{
+    if (entity!=local_player_avatar) pw_reset_alert();
+    local_player_avatar=entity;
+}
 static void local_weapon_changed(HfMod *mod,const HfWeaponEvent *event,void *user)
 {(void)mod;(void)user;if(initialization_committed && event->avatar)track_local_player(event->avatar);}
 
@@ -4255,6 +4262,7 @@ static void step_attack(const float position[3], const float target[3], ULONGLON
 #endif
 
 #include "boss_exit.h"
+#include "proximity_runtime.h"
 
 static void spawned(HfMod *mod, const HfSpawnEvent *event, void *user)
 {
@@ -4286,6 +4294,7 @@ static void spawned(HfMod *mod, const HfSpawnEvent *event, void *user)
     }
     const ULONGLONG now = GetTickCount64();
     boss_exit_reset();
+    pw_reset_alert();
     boss_spawn_update=event->info.update;
     mission_spawn_used = true;
     entrances[0]=(EntranceEffect){.entity=event->entity,.start=now};
@@ -4343,6 +4352,7 @@ static void killed(HfMod *mod, const HfKillEvent *event, void *user)
 
 static void mission_end(HfMod *mod, const HfStateEvent *event, void *user)
 {
+    pw_reset_alert();
     local_player_avatar=0;
     if (!initialization_committed) return;
     (void)mod;
@@ -4511,6 +4521,7 @@ static void tick(HfMod *mod, float dt, void *user)
 {
     poll_runtime_startup(GetTickCount64());
     if (!initialization_committed || !runtime_core_ready) {
+        if (pw_next_alert_sample) pw_reset_alert();
         if (sky.world) retire_encounter_sky(GetTickCount64());
         return;
     }
@@ -4536,7 +4547,10 @@ static void tick(HfMod *mod, float dt, void *user)
     assassination_tick(now);
 #endif
     if (state==HF_STATE_MISSION && boss_departure.active) boss_exit_tick(now);
-    if (state!=HF_STATE_MISSION || !encounter_can_begin()) tick_encounter_sky(state,now);
+    if (state!=HF_STATE_MISSION || !encounter_can_begin()) {
+        if (pw_next_alert_sample) pw_reset_alert();
+        tick_encounter_sky(state,now);
+    }
     if (state != HF_STATE_MISSION && state != HF_STATE_PREPARE_MISSION) return;
     if (now >= next_finale_prepare && (!finale_package_resident || !finale_blast_ready)) {
         next_finale_prepare = now + 1500u;
@@ -4562,6 +4576,7 @@ static void tick(HfMod *mod, float dt, void *user)
         }
     }
     tick_combat_transport(now);
+    pw_tick_alert(state,now);
     tick_encounter_sky(state,now);
     if (combat_authority_lost) {
         if (InterlockedExchange(&finale_lock,0) || remote_finale_stage) {
@@ -4896,6 +4911,8 @@ static bool finish_runtime_bindings(HfMod *mod)
      * handles engines that update property buffers without this setter. */
     if (render_set_property && !original_sky_property)
         tracked_hook(mod,(uintptr_t)render_set_property,(void *)sky_weather_property,(void **)&original_sky_property);
+    /* The optional proximity cue cannot block the boss or the mission. */
+    pw_poll_alert_binding(GetTickCount64());
     runtime_core_ready=true;
     PW_LOG(api, mod,"[INIT] native runtime bindings and deferred hooks ready");
     return true;
@@ -5233,6 +5250,7 @@ init_failed:
 
 HF_MOD_EXPORT int hellforge_mod_unload(const HfApi *hf, HfMod *mod, uint32_t reason)
 {
+    pw_reset_alert();
     if (initialization_committed && boss_departure.active) boss_exit_reset();
     reset_encounter_sky();
     (void)hf;

@@ -11,9 +11,10 @@ static const HfEntityDef assassination_objective_definition={
     .description="击杀帕秋莉",
 };
 static const HfEntityDef assassination_briefing_definition={
-    .size=sizeof(HfEntityDef),.name="codex/ring_warden/objective/briefing",
+    .size=sizeof(HfEntityDef),.name=PW_BRIEFING_NAME,
     .base=UINT64_C(0x52B7F9E280503F1D),
     .title="击败帕秋莉",
+    .designation=pw_alert_events[PW_NEAR_PATCHOULI].label,
     .description="超级地球情报部门已定位邪能恐怖分子教官兼首领帕秋莉。目标藏身于此地的光能族巨石附近，并持续训练威胁殖民地安全的武装人员。前往目标区域执行斩首，消灭目标后撤离。",
 };
 static uintptr_t assassination_definition_address;
@@ -261,7 +262,7 @@ static const uint8_t *assassination_text(uint32_t id)
 static HfFn_SetElementText assassination_ui_text_original[2];
 static uint32_t assassination_ui_text_id(uint32_t id)
 {
-    if (!assassination_ui_active() || !assassination_text_hook_original) return id;
+    if (id==PW_NEAR_TEXT_ID || !assassination_ui_active() || !assassination_text_hook_original) return id;
     /* Build 25480438: the in-progress 0/1 action has a separate localized key.
      * Resolve it before the generic title heuristic and never cache a miss. */
     if (id==UINT32_C(0x5fec058a)) {
