@@ -221,7 +221,7 @@ static uint32_t assassination_ui_text_id(uint32_t id);
 static const uint8_t *assassination_text(uint32_t id)
 {
     const uint8_t *result=assassination_text_hook_original(id);
-    if (!assassination_ui_active() || !result) return result;
+    if (pw_is_alert_text(id) || !assassination_ui_active() || !result) return result;
 #if !PATCHOULI_PLAYER
     assassination_probe_text("text",id,result);
 #endif
@@ -262,7 +262,7 @@ static const uint8_t *assassination_text(uint32_t id)
 static HfFn_SetElementText assassination_ui_text_original[2];
 static uint32_t assassination_ui_text_id(uint32_t id)
 {
-    if (id==PW_NEAR_TEXT_ID || !assassination_ui_active() || !assassination_text_hook_original) return id;
+    if (pw_is_alert_text(id) || !assassination_ui_active() || !assassination_text_hook_original) return id;
     /* Build 25480438: the in-progress 0/1 action has a separate localized key.
      * Resolve it before the generic title heuristic and never cache a miss. */
     if (id==UINT32_C(0x5fec058a)) {

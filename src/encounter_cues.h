@@ -1,5 +1,5 @@
-/* Only two encounter cues are shared. Neither the wire format nor the
- * render callback has access to character health or shield capacity. */
+/* The original globe/interlude flags keep their four-byte layout.
+ * The title has its own scoped row. Neither carries health or shield values. */
 enum { CUE_GLOBE=1u, CUE_INTERLUDE=2u };
 static const uint64_t encounter_cue_key=UINT64_C(0x7061746368667873);
 static ULONGLONG next_cue_sync;
@@ -7,6 +7,7 @@ static bool remote_globe_visible;
 static volatile LONG interlude_hint;
 static int cue_screen;
 static bool cue_screen_open;
+#include "phase_title.h"
 
 static int draw_encounter_cues(void *user,const HfDraw *draw,const HfInput *input,float dt)
 {
@@ -32,6 +33,7 @@ static void show_encounter_cues(bool hint,bool blind)
 
 static void reset_encounter_cues(void)
 {
+    reset_phase_title();
     show_encounter_cues(false,false);
     if (next_cue_sync && host_mission() && api->share_set)
         encounter_share_set(owner,encounter_cue_key,NULL,0);
@@ -41,10 +43,13 @@ static void reset_encounter_cues(void)
 
 static void tick_encounter_cues(ULONGLONG now)
 {
-    if (now<next_cue_sync) return;
-    next_cue_sync=now+150u;
+    const uint64_t title_before=(uint64_t)InterlockedCompareExchange64(&phase_title_frame,0,0);
+    if (!InterlockedExchange(&phase_title_dirty,0) && now<next_cue_sync &&
+        (!title_before || now<(title_before>>3))) return;
     uint32_t flags=0;
     const bool host=host_mission();
+    publish_phase_title(sample_phase_title(now,host),now);
+    next_cue_sync=now+150u;
     if (host) {
         if (boss.entity!=INVALID_ENTITY && !encounter_over && !last_spell.start &&
             (boss.has_target || familiar_entity)) {

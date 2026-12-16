@@ -229,6 +229,7 @@ typedef struct BossInstance {
     uint32_t health_index;
     uint32_t target, motion_index;
     unsigned phase, shared_music_phase;
+    volatile LONG64 phase_title;
     int32_t shield;
     ULONGLONG next_bolt, next_spell, next_wave, turn_locked_until, next_flinch, hover_started;
     ULONGLONG next_random_moon, next_tracked_moon, swap_target_at;
@@ -2049,6 +2050,7 @@ static void step_phase(int32_t health, int32_t maximum, ULONGLONG now)
     if (meteor_interlude() && phase>3) return;
     if (phase == boss.phase) return;
     boss.phase = phase;
+    record_phase_title(phase,now);
     InterlockedExchange(&pending_cue, PHASE_CUE);
     boss.shield = phase_shield_max(phase);
     boss.shield_recover_at = 0;
@@ -2110,6 +2112,7 @@ static bool begin_last_spell(FinaleHit hit, ULONGLONG now)
         .object=object,.world=id.world,.waiting_target=true,.next_bomb=UINT64_MAX,
         .floor={position[0],position[1],position[2]},.anchor={position[0],position[1],position[2]},.hit=hit};
     InterlockedExchange(&finale_lock,1);
+    record_phase_title(PW_TITLE_LAST,now);
     /* Reacquire on a mission tick if the lethal hit arrived between targets. */
     float foot[3];
     if (boss.has_target && boss.target && boss.target!=INVALID_ENTITY &&
@@ -4295,6 +4298,7 @@ static void spawned(HfMod *mod, const HfSpawnEvent *event, void *user)
     const ULONGLONG now = GetTickCount64();
     boss_exit_reset();
     pw_reset_alert();
+    reset_phase_title();
     boss_spawn_update=event->info.update;
     mission_spawn_used = true;
     entrances[0]=(EntranceEffect){.entity=event->entity,.start=now};
@@ -4522,6 +4526,7 @@ static void tick(HfMod *mod, float dt, void *user)
     poll_runtime_startup(GetTickCount64());
     if (!initialization_committed || !runtime_core_ready) {
         if (pw_next_alert_sample) pw_reset_alert();
+        if (phase_title_frame) reset_encounter_cues();
         if (sky.world) retire_encounter_sky(GetTickCount64());
         return;
     }
@@ -4549,6 +4554,7 @@ static void tick(HfMod *mod, float dt, void *user)
     if (state==HF_STATE_MISSION && boss_departure.active) boss_exit_tick(now);
     if (state!=HF_STATE_MISSION || !encounter_can_begin()) {
         if (pw_next_alert_sample) pw_reset_alert();
+        if (phase_title_frame) reset_encounter_cues();
         tick_encounter_sky(state,now);
     }
     if (state != HF_STATE_MISSION && state != HF_STATE_PREPARE_MISSION) return;
@@ -5215,6 +5221,7 @@ HF_MOD_EXPORT int hellforge_mod_init(const HfApi *hf, HfMod *mod)
 #if PATCHOULI_NATIVE_MISSION
     if (!register_native_assassination()) goto init_failed;
 #endif
+    pw_register_phase_texts();
     if (!group_key || HF_HOOK(mod, PickPatrolComposition, pick_patrol, &original_pick_patrol) ||
         HF_HOOK(mod, SpawnSquad, spawn_squad, &original_spawn_squad) ||
         HF_HOOK(mod, RemoveEntity, remove_entity_unless_boss, &remove_entity) ||

@@ -157,6 +157,28 @@ static void verify_abi(void)
     InterlockedExchange64(&pw_alert_until,(LONG64)GetTickCount64()-1);
     f->count=1;check_call(test_hud,true);CHECK_ALERT(f->count==1);
     pw_reset_alert();
+    memset(f,0,sizeof *f);
+    const uint64_t until=GetTickCount64()+30000u;
+    InterlockedExchange64(&phase_title_frame,(LONG64)((until<<3)|PW_PHASE_3));
+    check_call(test_hud,false);CHECK_ALERT(f->count==0);
+    check_call(test_hud,true);CHECK_ALERT(f->count==1 && f->current[0].id==PW_PHASE_3_ID);
+    InterlockedExchange64(&pw_alert_until,(LONG64)until);
+    check_call(test_hud,true);CHECK_ALERT(f->count==2 && f->current[1].id==PW_NEAR_TEXT_ID);
+    memset(f,0,sizeof *f);f->count=PW_ROW_LIMIT-PW_RESERVED_LATER-1;
+    check_call(test_hud,true);
+    CHECK_ALERT(f->count==PW_ROW_LIMIT-PW_RESERVED_LATER && f->current[f->count-1].id==PW_PHASE_3_ID);
+    memset(f,0,sizeof *f);f->retained_count=2;
+    f->retained[0].id=PW_NEAR_TEXT_ID;f->retained[1].id=0xcec6472fu;
+    check_call(test_hud,true);CHECK_ALERT(!f->count && f->retained_count==2);
+    f->retained[0]=f->retained[1];f->retained_count=1;
+    check_call(test_hud,true);CHECK_ALERT(f->count==1 && f->current[0].id==PW_PHASE_3_ID);
+    f->retained[0]=f->retained[1]=f->current[0];f->retained_count=2;f->count=0;
+    check_call(test_hud,true);CHECK_ALERT(f->count==1 && f->current[0].id==PW_NEAR_TEXT_ID);
+    memset(f,0,sizeof *f);f->current[0].id=0x55a7d617u;f->count=1;
+    check_call(test_hud,true);
+    CHECK_ALERT(f->count==2 && f->current[0].id==0x55a7d617u && f->current[1].id==PW_PHASE_3_ID);
+    InterlockedExchange64(&phase_title_frame,0);pw_reset_alert();
+    puts("PASS Win64 native phase-only, simultaneous proximity and phase, duplicate and last permitted slot");
     puts("PASS Win64: live XMM0..5, RAX, arguments, scratch, stack/return, original once, call site, read-only, lease");
 }
 

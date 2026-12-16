@@ -1,24 +1,6 @@
 #pragma once
 /* Game-thread binding. This never reads boss.has_target or the host's
  * engagement distance: each machine evaluates only its own living avatar. */
-static bool pw_alert_text_ready(ULONGLONG now)
-{
-    static bool verified;
-    static ULONGLONG retry;
-    if (verified) return true;
-    if (now<retry) return false;
-    retry=now+1000;
-    const PwAlertEvent *ev=&pw_alert_events[PW_NEAR_PATCHOULI];
-    HfFn_EngineText resolve=hf_fn_EngineText(owner);
-    if (!resolve) return false;
-    const uint8_t *text=resolve(ev->text_id);
-    char copy[sizeof ev->label];
-    const size_t length=strlen(ev->label)+1;
-    verified=length>1 && length<=sizeof copy && read_value(text,0,copy,length) &&
-             !memcmp(copy,ev->label,length);
-    return verified;
-}
-
 static void pw_tick_alert(uint32_t state,ULONGLONG now)
 {
     const uint32_t avatar=local_player_avatar;
@@ -49,6 +31,6 @@ static void pw_tick_alert(uint32_t state,ULONGLONG now)
     const bool inside=pw_alert_sample(&pw_alert_state,&pw_alert_events[PW_NEAR_PATCHOULI],&who,viewer,target);
     /* A short renewable lease closes the event if tick callbacks stop.
      * The HUD thread receives no positions, entity handles or game pointers. */
-    const bool submit=inside && pw_alert_text_ready(now);
+    const bool submit=inside && pw_alert_text_ready(PW_NEAR_PATCHOULI,now);
     InterlockedExchange64(&pw_alert_until,submit ? (LONG64)(now+1500u) : 0);
 }

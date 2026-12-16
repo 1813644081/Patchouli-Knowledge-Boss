@@ -1,12 +1,14 @@
 # Patchouli Knowledge Boss
 
-《绝地潜兵 2》帕秋莉·诺蕾姬独立 Boss 模组的运行源码与素材工程。当前主分支对应 **玩家版 1.1.0**，适用于 Windows x64、HellForge 0.5.0-beta、SDK 20 和游戏 Build 25480438。
+《绝地潜兵 2》帕秋莉·诺蕾姬独立 Boss 模组的运行源码与素材工程。当前主分支对应 **玩家版 1.1.1**，适用于 Windows x64、HellForge 0.5.0-beta、SDK 20 和游戏 Build 25480438。
 
-[下载 1.1.0 玩家版](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/1.1.0/Patchouli-Knowledge-Boss-1.1.0-Player.zip) · [所有安装包](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases) · [玩家安装说明](player/README.zh-CN.md) · [变更与测试](docs/PLAYER_RC38.md)
+[下载 1.1.1 玩家版](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/1.1.1/Patchouli-Knowledge-Boss-1.1.1-Player.zip) · [所有安装包](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases) · [玩家安装说明](player/README.zh-CN.md) · [变更与测试](docs/PLAYER_RC38.md)
 
-**1.1.0 原生接近警报**　进入帕秋莉 100 米范围后，游戏顶部会通过原版斜纹横幅提示「Unknown Energy Source Detected」。距离超过 115 米时提示收起。帕秋莉和小恶魔仍然没有自定义血条。
+**1.1.1 阶段转换与终符**　转阶段时，游戏顶部的原生斜纹横幅会显示「Phase 2」「Phase 3」或「Phase 4」。提示从转阶段起计时 20 秒，排队超时后不再补播。终符开始时显示「Last Spell」，持续到帕秋莉死亡或任务中止。
 
-原生警报已通过游戏内实测。发布包沿用实测通过的文件，HellForge 中会显示「原生接近警报测试 3」和内部版本号 `1.0.3-alert.3`。已安装这一版本的玩家无需重复导入。
+原生接近警报「Unknown Energy Source Detected」继续保留。进入 100 米范围时触发，超过 115 米时收起。帕秋莉和小恶魔仍然没有自定义血条。
+
+阶段与终符警报已通过游戏内实测。1.1.1 沿用实测通过的安装包，HellForge 里显示「原生阶段警报测试 2」，内部版本为 1.1.0-phase.2。已安装该测试包的玩家无需重新导入。
 
 新模型版调整了帕秋莉的角色骨架、受击体、悬浮姿势和退场效果。决死轰炸间隔为 1.05 秒。星图与部署地图继续使用自定义宝石。单人历史记录和旧版界面改动见下方文档。
 

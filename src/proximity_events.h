@@ -1,7 +1,6 @@
 #pragma once
-/* A display-only event. No network entity, encounter, weather or health bar.
- * One compiled row per local condition. HellForge registers the label in
- * the otherwise unused designation of our private briefing text container. */
+/* Display-only candidates. The original briefing designation remains the
+ * proximity text. Two unspawned private definitions hold the four titles. */
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -16,16 +15,37 @@ typedef struct {
     float colour[4];
 } PwAlertEvent;
 
-enum { PW_NEAR_PATCHOULI, PW_ALERT_COUNT };
+enum { PW_NEAR_PATCHOULI, PW_PHASE_2, PW_PHASE_3, PW_PHASE_4, PW_LAST_SPELL, PW_ALERT_COUNT };
+enum { PW_TITLE_MS=20000, PW_TITLE_LAST=7, PW_TITLE_MASK=7 };
+_Static_assert(PW_ALERT_COUNT<=8,"alert lease stores a three-bit event index");
+#define PW_PHASE_NAME_A "codex/ring_warden/alerts/phase_alert_a"
+#define PW_PHASE_NAME_B "codex/ring_warden/alerts/phase_alert_b"
+#define PW_PHASE_2_ID UINT32_C(0xd9be40df)
+#define PW_PHASE_3_ID UINT32_C(0xd9be40da)
+#define PW_PHASE_4_ID UINT32_C(0xc1c770c2)
+#define PW_LAST_SPELL_ID UINT32_C(0xc1c770c7)
+#define PW_ENCOUNTER_COLOUR {1.0f,1.0f,188.0f/255.0f,18.0f/255.0f}
 #define PW_BRIEFING_NAME "codex/ring_warden/objective/briefing"
 #define PW_NEAR_TEXT_ID UINT32_C(0x9dd80a06) /* high32(Murmur64A(name+"#text")) ^ 4 */
 static const PwAlertEvent pw_alert_events[PW_ALERT_COUNT] = {
     [PW_NEAR_PATCHOULI] = {
         .label = "Unknown Energy Source Detected", .text_id = PW_NEAR_TEXT_ID,
         .enter_m = 100.0f, .leave_m = 115.0f,
-        .priority = 0u, .colour = {1.0f, 1.0f, 188.0f/255.0f, 18.0f/255.0f}
-    }
+        .priority=0u,.colour=PW_ENCOUNTER_COLOUR
+    },
+    /* Ordinary proximity is priority 0. Native evacuation timers are 10. */
+    [PW_PHASE_2]={.label="Phase 2",.text_id=PW_PHASE_2_ID,.priority=1u,.colour=PW_ENCOUNTER_COLOUR},
+    [PW_PHASE_3]={.label="Phase 3",.text_id=PW_PHASE_3_ID,.priority=1u,.colour=PW_ENCOUNTER_COLOUR},
+    [PW_PHASE_4]={.label="Phase 4",.text_id=PW_PHASE_4_ID,.priority=1u,.colour=PW_ENCOUNTER_COLOUR},
+    [PW_LAST_SPELL]={.label="Last Spell",.text_id=PW_LAST_SPELL_ID,.priority=1u,.colour=PW_ENCOUNTER_COLOUR},
 };
+#undef PW_ENCOUNTER_COLOUR
+
+static inline bool pw_is_alert_text(uint32_t id)
+{
+    for (unsigned i=0;i<PW_ALERT_COUNT;++i) if (id==pw_alert_events[i].text_id) return true;
+    return false;
+}
 
 /* Only stable identities cross samples. Never retain world, HUD or unit pointers. */
 typedef struct {
@@ -104,4 +124,39 @@ static inline bool pw_alert_append(PwHudFrame *f,const PwAlertEvent *ev)
     memcpy(&f->current[n],&row,offsetof(PwHudRow,opaque));
     f->count=n+1;
     return true;
+}
+
+/* With two native display slots, keep a slot for other game alerts. A
+ * higher priority insertion in this build can duplicate an earlier row
+ * while multiple lower priority rows are being shifted. Never rewrite the
+ * retained list: stop renewing a duplicate until native removal catches up. */
+static inline void pw_collect_alerts(PwHudFrame *f,unsigned event,bool nearby)
+{
+    if (!f || f->count>PW_ROW_LIMIT || f->retained_count>PW_ROW_LIMIT) return;
+    const bool phase=event>PW_NEAR_PATCHOULI && event<PW_ALERT_COUNT;
+    const PwAlertEvent *ev=phase ? &pw_alert_events[event] : NULL;
+    unsigned old_phase=0,old_near=0,lower=0;
+    unsigned other=0;
+    for (unsigned i=0;i<f->retained_count;++i) {
+        const PwHudRow *row=&f->retained[i];
+        if (!row->id) continue;
+        old_near+=row->id==PW_NEAR_TEXT_ID;
+        old_phase+=phase && row->id==ev->text_id;
+        lower+=phase && row->priority<ev->priority;
+        other+=!pw_is_alert_text(row->id);
+    }
+    for (unsigned i=0;phase && i<f->count;++i) {
+        const PwHudRow *row=&f->current[i];
+        if (!row->id) continue;
+        if (pw_alert_has_id(f->retained,f->retained_count,row->id) ||
+            pw_alert_has_id(f->current,i,row->id)) continue;
+        other+=!pw_is_alert_text(row->id);
+        lower+=row->priority<ev->priority;
+    }
+    /* When both stock slots are busy, wait locally. The absolute expiry
+     * is tested again at every collection, never on first admission. */
+    if (phase && other<2 && (old_phase==1 || (!old_phase && lower<2)))
+        (void)pw_alert_append(f,ev);
+    if (nearby && old_near<2 && (!phase || !other))
+        (void)pw_alert_append(f,&pw_alert_events[PW_NEAR_PATCHOULI]);
 }

@@ -8,6 +8,9 @@ _Static_assert(sizeof(void *)==8, "HUD hook requires Windows x64");
 HfFn_PlayerSlot pw_alert_slot_next;
 uintptr_t pw_alert_return_pc;
 _Alignas(8) volatile LONG64 pw_alert_until;
+/* A separate lease lets a phase survive leaving the 115 m proximity zone.
+ * The HUD receives only a validated event index and an absolute expiry. */
+_Alignas(8) volatile LONG64 phase_title_frame;
 extern uint32_t pw_alert_player_slot(void *players,uint32_t player);
 static bool pw_alert_installed,pw_alert_refused;
 static ULONGLONG pw_alert_next_check;
@@ -26,13 +29,18 @@ static void pw_reset_alert(void)
 void pw_alert_submit(void *hud)
 {
     const uintptr_t base=(uintptr_t)hud;
-    const LONG64 expiry=InterlockedCompareExchange64(&pw_alert_until,0,0);
-    if (expiry<=0 || GetTickCount64()>=(ULONGLONG)expiry ||
-        !base || base%_Alignof(PwHudFrame) ||
+    const uint64_t expiry=(uint64_t)InterlockedCompareExchange64(&pw_alert_until,0,0);
+    const uint64_t title=(uint64_t)InterlockedCompareExchange64(&phase_title_frame,0,0);
+    const unsigned event=(unsigned)(title&PW_TITLE_MASK);
+    const ULONGLONG now=GetTickCount64();
+    const bool phase=event>PW_NEAR_PATCHOULI && event<PW_ALERT_COUNT && now<(title>>3);
+    if ((!phase && now>=expiry) || !base || base%_Alignof(PwHudFrame) ||
         base>UINTPTR_MAX-PW_FRAME_OFFSET-sizeof(PwHudFrame)) return;
     PwHudFrame *frame=(PwHudFrame *)(base+PW_FRAME_OFFSET);
-    if (writable_record(frame,sizeof *frame))
-        (void)pw_alert_append(frame,&pw_alert_events[PW_NEAR_PATCHOULI]);
+    if (!writable_record(frame,sizeof *frame)) return;
+    /* Each append checks the transient and merged bounds independently.
+     * Native code handles id deduplication, priority, layout and animation. */
+    pw_collect_alerts(frame,phase ? event : PW_ALERT_COUNT,now<expiry);
 }
 
 enum { PW_SLOT_RVA=0x606820u, PW_SLOT_RETURN=0x183e12fu };
@@ -81,4 +89,49 @@ static void pw_poll_alert_binding(ULONGLONG now)
     if (pw_alert_installed || pw_alert_refused || now<pw_alert_next_check) return;
     pw_alert_next_check=now+1000u;
     (void)pw_install_alert();
+}
+
+/* This is the same SDK text mechanism used by the tested proximity alert.
+ * These are two private, unspawned text containers, not objectives, enemies,
+ * or copies of the player's actual entity. A missing label affects only its
+ * own row, never the ability to start the encounter. */
+static const HfEntityDef phase_text_definitions[2]={
+    {.size=sizeof(HfEntityDef),.name=PW_PHASE_NAME_A,.base=UINT64_C(0x52B7F9E280503F1D),
+     .title=pw_alert_events[PW_PHASE_2].label,.designation=pw_alert_events[PW_PHASE_3].label},
+    {.size=sizeof(HfEntityDef),.name=PW_PHASE_NAME_B,.base=UINT64_C(0x52B7F9E280503F1D),
+     .title=pw_alert_events[PW_PHASE_4].label,.designation=pw_alert_events[PW_LAST_SPELL].label},
+};
+static unsigned pw_text_mask=1u<<PW_NEAR_PATCHOULI;
+static void pw_register_phase_texts(void)
+{
+    const char *keys[]={PW_PHASE_NAME_A "#text",PW_PHASE_NAME_B "#text"};
+    for (unsigned i=0;i<2;++i) {
+        const uint32_t base=(uint32_t)(api->resource_hash(keys[i])>>32);
+        const unsigned n=i?PW_PHASE_4:PW_PHASE_2;
+        if ((base^1u)==pw_alert_events[n].text_id && (base^4u)==pw_alert_events[n+1].text_id &&
+            api->register_entity(owner,&phase_text_definitions[i]))
+            pw_text_mask|=(3u<<n);
+    }
+}
+
+/* Game thread only. Cache each successful resolution separately, retry
+ * transient misses, and never post a wrong string if another mod owns an id. */
+static bool pw_alert_text_ready(unsigned event,ULONGLONG now)
+{
+    static unsigned verified;
+    static ULONGLONG retry[PW_ALERT_COUNT];
+    if (event>=PW_ALERT_COUNT || !(pw_text_mask&(1u<<event))) return false;
+    if (verified&(1u<<event)) return true;
+    if (now<retry[event]) return false;
+    retry[event]=now+1000u;
+    const PwAlertEvent *ev=&pw_alert_events[event];
+    HfFn_EngineText resolve=hf_fn_EngineText(owner);
+    if (!resolve) return false;
+    const uint8_t *text=resolve(ev->text_id);
+    char copy[sizeof ev->label];
+    const size_t length=strlen(ev->label)+1;
+    if (length<=1 || length>sizeof copy || !read_value(text,0,copy,length) ||
+        memcmp(copy,ev->label,length)) return false;
+    verified|=1u<<event;
+    return true;
 }

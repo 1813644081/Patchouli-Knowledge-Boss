@@ -1,16 +1,26 @@
 # 帕秋莉独立 Boss 玩家版
 
-[下载 1.1.0 玩家版](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/1.1.0/Patchouli-Knowledge-Boss-1.1.0-Player.zip) · [回退到 1.0.3](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/v0.8.11-rc.38/Patchouli-Knowledge-Boss-1.0.3-Player.zip) · [历史安装包](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases) · [安装与任务入口](../player/README.zh-CN.md)
+[下载 1.1.1 玩家版](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/1.1.1/Patchouli-Knowledge-Boss-1.1.1-Player.zip) · [回退到 1.1.0](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases/download/1.1.0/Patchouli-Knowledge-Boss-1.1.0-Player.zip) · [历史安装包](https://github.com/1813644081/Patchouli-Knowledge-Boss/releases) · [安装与任务入口](../player/README.zh-CN.md)
 
 GitHub 使用递增的发布版本号。安装后，HellForge 仍会显示对应的内部版本。
 
 | GitHub 发布版 | HellForge 内部版本 |
 |---|---|
+| 1.1.1 | 1.1.0-phase.2 |
 | 1.1.0 | 1.0.3-alert.3 |
 | 1.0.3 | Model.10 |
 | 1.0.2 | Model.9 |
 | 1.0.1 | Model.8 |
 | 1.0.0 | Model.7 |
+
+## 1.1.1 阶段转换与终符
+
+- 进入第二、第三、第四阶段时，原生警报依次显示「Phase 2」「Phase 3」「Phase 4」。每次切换只显示实际进入的阶段，新阶段会替换旧提示。
+- 提示有效期从转阶段开始计算，包含排队时间。若第 15 秒才有空位，就只剩 5 秒。满 20 秒仍没有空位时直接作废。
+- 终符开始时，「Last Spell」取代阶段编号。它持续到帕秋莉死亡或任务中止，不受 20 秒限制。
+- 接近警报沿用 1.1.0 的距离规则。原版警报需要位置时，接近警报会暂时让位。小恶魔击杀指引独立保留。
+
+阶段转换与终符的原生提示已通过游戏内实测。多人中途加入和时钟同步进行了离线检查，联机实测仍待确认。
 
 ## 1.1.0 原生接近警报
 

@@ -37,6 +37,7 @@ static int capture_cues(HfMod *mod,uint64_t key,const void *data,uint32_t bytes)
 static uint32_t retrieve_cues(HfMod *mod,uint64_t key,void *data,uint32_t capacity)
 {
     (void)mod;
+    if (key==encounter_row_key(phase_title_key)) {assert(capacity==sizeof(PhaseTitleRow));return 0;}
     assert(capacity==sizeof(uint32_t));
     if (key!=cues_key || !cues_bytes) return 0;
     memcpy(data,&cues_bits,sizeof cues_bits);return cues_bytes;

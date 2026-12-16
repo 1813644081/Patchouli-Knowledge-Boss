@@ -14,7 +14,10 @@ pw_alert_player_slot:
     .seh_stackalloc 0xb8
     .seh_endprologue
     cmpq $0, pw_alert_until(%rip)
+    jne .Lpw_slot_check
+    cmpq $0, phase_title_frame(%rip)
     je .Lpw_slot_next
+.Lpw_slot_check:
     movq %rax, 0xb0(%rsp)
     movq 0xb8(%rsp), %rax
     cmpq pw_alert_return_pc(%rip), %rax
